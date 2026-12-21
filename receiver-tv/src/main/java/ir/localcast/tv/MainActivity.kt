@@ -164,7 +164,8 @@ class MainActivity : AppCompatActivity() {
                     val json = JSONObject(text)
                     if (json.optString("service") != "localcast") continue
 
-                    val ip = json.optString("ip").ifBlank { packet.address.hostAddress ?: continue }
+                    val rawIp = json.optString("ip")
+                    val ip = if (rawIp.isNotBlank()) rawIp else (packet.address.hostAddress ?: continue)
                     val port = json.optInt("port", 8080)
                     val title = json.optString("title", "ویدیوی آماده پخش")
                     val hasSub = json.optBoolean("hasSubtitle", false)
