@@ -13,6 +13,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Download Vazirmatn Persian font for TV subtitles
+        run: |
+          mkdir -p receiver-tv/src/main/res/font
+          curl -fsSL "https://github.com/rastikerdar/vazirmatn/raw/v33.003/fonts/ttf/Vazirmatn-Regular.ttf" -o receiver-tv/src/main/res/font/vazirmatn.ttf || echo "Skipping font download"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
