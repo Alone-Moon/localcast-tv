@@ -1,0 +1,547 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvDrawerLayout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/tv_bg_gradient"
+    android:layoutDirection="rtl">
+
+    <!-- Main TV Surface with Atmospheric Artwork Backdrop -->
+    <FrameLayout
+        android:id="@+id/tvMainFrame"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/tv_bg_gradient"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <ImageView
+            android:id="@+id/ivHeroBackdrop"
+            android:layout_width="match_parent"
+            android:layout_height="360dp"
+            android:alpha="0"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop" />
+
+        <View
+            android:id="@+id/viewBackdropScrim"
+            android:layout_width="match_parent"
+            android:layout_height="360dp"
+            android:background="@drawable/tv_hero_fade_dark" />
+
+        <ScrollView
+            android:id="@+id/rootTvScroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/transparent"
+            android:fillViewport="true"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="34dp"
+            android:paddingVertical="18dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+            <!-- Clean Minimal Top Bar (Zero Cramped Folder Tabs) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <ImageButton
+                    android:id="@+id/btnTvOpenMenu"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:background="@drawable/tv_chip_bg"
+                    android:contentDescription="تنظیمات"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_menu_tv" />
+
+                <View
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/tv_brand_icon" />
+
+                <TextView
+                    android:id="@+id/tvBrandTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:text="LocalCast TV"
+                    android:textColor="@color/tv_text_primary"
+                    android:textDirection="ltr"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStatusPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/tv_pill_bg"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="6dp"
+                    android:text="آماده اتصال"
+                    android:textColor="#34D399"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Subtle VPN Notice (visible only when VPN is active) -->
+            <TextView
+                android:id="@+id/tvVpnBanner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/tv_vpn_banner"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="8dp"
+                android:text="فیلترشکن (VPN) روی تلویزیون روشن است؛ برای اتصال بدون مشکل، گوشی و تلویزیون را به یک شبکه وای‌فای دیگر (مثلاً مودم یا هات‌اسپات یک گوشی دیگر) متصل کنید."
+                android:textColor="#E5A93C"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <!-- Balanced 2-Column Hero Spotlight -->
+            <LinearLayout
+                android:id="@+id/heroContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:baselineAligned="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <!-- Right Column: Metadata + Actions -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="28dp"
+                    android:layout_weight="1.15"
+                    android:orientation="vertical"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                    <TextView
+                        android:id="@+id/tvHeroEyebrow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/tv_chip_bg"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="4dp"
+                        android:text="همه پوشه‌ها"
+                        android:textColor="@color/tv_text_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvHeroTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="منتظر اتصال به سرور گوشی…"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="28sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvHeroMeta"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="گوشی را با هات‌اسپات (وای‌فای) به تلویزیون متصل کنید و دکمه «شروع سرور» را بزنید."
+                        android:textColor="@color/tv_text_secondary"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                        <Button
+                            android:id="@+id/btnHeroPlay"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:background="@drawable/tv_primary_btn_bg"
+                            android:paddingHorizontal="24dp"
+                            android:text="پخش"
+                            android:textAllCaps="false"
+                            android:textColor="#09090B"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnOpenFoldersModal"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:layout_marginStart="10dp"
+                            android:background="@drawable/tv_chip_bg"
+                            android:paddingHorizontal="20dp"
+                            android:text="پوشه‌ها"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Left Column: Crisp 16:9 Floating Poster Preview -->
+                <FrameLayout
+                    android:id="@+id/heroArtCard"
+                    android:layout_width="0dp"
+                    android:layout_height="196dp"
+                    android:layout_weight="0.85"
+                    android:background="@drawable/tv_media_card_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                    <ImageView
+                        android:id="@+id/ivHeroArtPlaceholder"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_gravity="center"
+                        android:alpha="0.32"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_video" />
+
+                    <ImageView
+                        android:id="@+id/ivHeroArt"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:scaleType="centerCrop"
+                        android:visibility="gone" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- Playlist Section Header -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/tvPlaylistHeading"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="لیست پخش دریافتی (0)"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="16.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvBottomHint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="کنترل: ◀ ▶ جابه‌جایی · OK پخش · ▲ زیرنویس · ▼ اکولایزر"
+                    android:textColor="@color/tv_text_muted"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Waiting Card -->
+            <LinearLayout
+                android:id="@+id/cardWaiting"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/tv_panel_bg"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingHorizontal="24dp"
+                android:paddingVertical="30dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/tvWaitingTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="فایلی برای نمایش نیست"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvWaitingSub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center"
+                    android:text="گوشی را با هات‌اسپات (وای‌فای) به تلویزیون متصل کنید و دکمه «شروع سرور» را بزنید."
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+
+            <!-- Horizontal Media Rail -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvTvPlaylist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:clipToPadding="false"
+                android:paddingVertical="6dp"
+                android:visibility="gone"
+        android:clipChildren="false" />
+        </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+
+    <!-- Slide-out TV Settings Drawer (☰) -->
+    <ScrollView
+        android:id="@+id/tvDrawerContainer"
+        android:layout_width="360dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="#141418"
+        android:fillViewport="true"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="22dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingBottom="14dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/tvDrawerTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="تنظیمات LocalCast TV"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnTvCloseMenu"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:background="@drawable/tv_chip_bg"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="14dp"
+                    android:text="بستن"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- Connection Panel -->
+            <LinearLayout
+                android:id="@+id/panelConnection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/tv_panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/tvConnectHeading"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="اتصال به گوشی"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/etManualAddress"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/tv_input_bg"
+                    android:hint="192.168.x.x:8080"
+                    android:inputType="textUri"
+                    android:paddingHorizontal="12dp"
+                    android:singleLine="true"
+                    android:textColor="@color/tv_text_primary"
+                    android:textColorHint="@color/tv_text_muted"
+                    android:textDirection="ltr"
+                    android:textSize="14sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                    <Button
+                        android:id="@+id/btnAutoGateway"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_chip_bg"
+                        android:text="خودکار"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnLoadPlaylist"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_primary_btn_bg"
+                        android:text="دریافت لیست"
+                        android:textColor="#09090B"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvNetworkMeta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="IP تلویزیون: —"
+                    android:textColor="@color/tv_text_muted"
+                    android:textDirection="ltr"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvConnectHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="گوشی را با هات‌اسپات (وای‌فای) به تلویزیون متصل کنید و دکمه «شروع سرور» را بزنید."
+                    android:textColor="@color/tv_text_muted"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Rolling Cache Panel -->
+            <LinearLayout
+                android:id="@+id/panelCache"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/tv_panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/tvCacheSelected"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="کش چرخشی: 100 MB (حذف خودکار)"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                    <Button
+                        android:id="@+id/btnCache0"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_chip_bg"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="2dp"
+                        android:text="0"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnCache100"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginHorizontal="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_chip_bg"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="2dp"
+                        android:text="100"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnCache200"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginHorizontal="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_chip_bg"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="2dp"
+                        android:text="200"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnCache300"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_chip_bg"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="2dp"
+                        android:text="300"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Theme Toggle -->
+            <Button
+                android:id="@+id/btnTvToggleTheme"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/tv_chip_bg"
+                android:text="تغییر به تم روشن"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </ScrollView>
+</androidx.drawerlayout.widget.DrawerLayout>

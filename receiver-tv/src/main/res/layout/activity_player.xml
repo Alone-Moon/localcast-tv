@@ -1,0 +1,377 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:keepScreenOn="true"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/playerView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:resize_mode="fit"
+        app:show_buffering="when_playing"
+        app:use_controller="true" />
+
+    <!-- Music Mode Overlay -->
+    <LinearLayout
+        android:id="@+id/layoutMusicMode"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/tv_bg_gradient"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="40dp"
+        android:visibility="gone"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <ImageView
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_music_note" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/tv_pill_bg"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="5dp"
+            android:text="در حال پخش موسیقی"
+            android:textColor="#7DD3FC"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvMusicTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="2"
+            android:text="نام آهنگ"
+            android:textColor="#F8FAFC"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="کلید ▼ اکولایزر صدا  •  ◀ ▶ عقب/جلو ۱۰ ثانیه  •  OK توقف/ادامه"
+            android:textColor="#94A3B8"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- Top Info Pill -->
+    <TextView
+        android:id="@+id/tvTopBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="24dp"
+        android:background="@drawable/tv_hud_bg"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp"
+        android:text=""
+        android:textColor="#F8FAFC"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+        <!-- Visible Quick Action Buttons for Audio & Subtitle Settings -->
+    <LinearLayout
+        android:id="@+id/layoutPlayerQuickActions"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="24dp"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <Button
+            android:id="@+id/btnPlayerAudioEq"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/tv_chip_bg"
+            android:focusable="true"
+            android:minWidth="0dp"
+            android:paddingHorizontal="14dp"
+            android:text="صدا: عادی"
+            android:textColor="#F8FAFC"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnPlayerSubSettings"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:background="@drawable/tv_primary_btn_bg"
+            android:focusable="true"
+            android:minWidth="0dp"
+            android:paddingHorizontal="14dp"
+            android:text="زیرنویس و ترک‌ها"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Center Transient HUD -->
+    <TextView
+        android:id="@+id/tvCenterHud"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/tv_hud_bg"
+        android:paddingHorizontal="24dp"
+        android:paddingVertical="12dp"
+        android:text=""
+        android:textColor="#FFFFFF"
+        android:textSize="19sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Buffering / Error Status -->
+    <TextView
+        android:id="@+id/tvOverlayStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="24dp"
+        android:background="@drawable/tv_hud_bg"
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="9dp"
+        android:text=""
+        android:textColor="#BAE6FD"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <!-- Auto-Play Next Countdown Banner -->
+    <LinearLayout
+        android:id="@+id/panelNextEpisode"
+        android:layout_width="360dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="32dp"
+        android:background="@drawable/tv_panel_bg"
+        android:orientation="vertical"
+        android:padding="18dp"
+        android:visibility="gone"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <TextView
+            android:id="@+id/tvNextCountdown"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="قسمت بعدی تا ۵ ثانیه..."
+            android:textColor="#7DD3FC"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvNextTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="قسمت بعدی"
+            android:textColor="#F8FAFC"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+            <Button
+                android:id="@+id/btnPlayNextNow"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_primary_btn_bg"
+                android:text="پخش الان"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCancelNext"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:paddingHorizontal="18dp"
+                android:text="لغو"
+                android:textColor="#F8FAFC"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Full Subtitle & Track Settings Side Drawer (opened with ▲ DPAD_UP) -->
+    <ScrollView
+        android:id="@+id/panelSubtitleSettings"
+        android:layout_width="350dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical|end"
+        android:layout_marginEnd="24dp"
+        android:background="@drawable/tv_panel_bg"
+        android:visibility="gone"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="18dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="تنظیمات زیرنویس و ترک‌ها"
+                android:textColor="#F8FAFC"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnAudioTrack"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:text="ترک صدا: پیش‌فرض"
+                android:textColor="#BAE6FD"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSubTrack"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:text="زیرنویس فعال: خودکار"
+                android:textColor="#BAE6FD"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSubFont"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:text="فونت: وزیرمتن"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSubSize"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:text="اندازه: متوسط"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSubColor"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:text="رنگ: سفید"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSubBg"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:text="پس‌زمینه: خاموش (فقط سایه)"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSubPos"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/tv_dialog_row_bg"
+                android:text="موقعیت: پایین"
+                android:textColor="#F8FAFC"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+                <Button
+                    android:id="@+id/btnSubDelayMinus"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/tv_dialog_row_bg"
+                    android:text="-0.5s"
+                    android:textColor="#F8FAFC"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvSubDelayVal"
+                    android:layout_width="76dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="0.0s"
+                    android:textColor="#7DD3FC"
+                    android:textDirection="ltr"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnSubDelayPlus"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/tv_dialog_row_bg"
+                    android:text="+0.5s"
+                    android:textColor="#F8FAFC"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnSubClose"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/tv_primary_btn_bg"
+                android:text="بستن و اعمال"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>
