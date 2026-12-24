@@ -1,0 +1,1109 @@
+package ir.localcast.tv
+
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.KeyEvent
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.res.ResourcesCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+@Suppress("UnsafeOptInUsageError")
+class PlayerActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_SERVER_ADDRESS = "server_address"
+        const val EXTRA_CACHE_MB = "cache_mb"
+        const val EXTRA_START_INDEX = "start_index"
+        const val EXTRA_QUEUE_IDS = "queue_ids"
+        const val EXTRA_QUEUE_TITLES = "queue_titles"
+        const val EXTRA_QUEUE_IS_AUDIO = "queue_is_audio"
+        const val EXTRA_QUEUE_HAS_SUB = "queue_has_sub"
+        const val EXTRA_QUEUE_SUB_MIME = "queue_sub_mime"
+
+        private const val SEEK_STEP_MS = 10_000L
+        private const val RAM_BUFFER_BYTES = 24 * 1024 * 1024
+        private const val SAVE_INTERVAL_MS = 5_000L
+        private const val PREFS_POSITIONS = "localcast_positions"
+        private const val PREFS_UI = "localcast_tv"
+
+        private val FONT_LABELS = arrayOf("وزیرمتن (Vazirmatn)", "ساده (Sans)", "سریف (Serif)", "مونواسپیس")
+        private val SUB_SIZES = floatArrayOf(18f, 22f, 26f, 32f)
+        private val SUB_SIZE_LABELS = arrayOf("کوچک", "متوسط", "بزرگ", "خیلی بزرگ")
+        private val SUB_COLORS = intArrayOf(
+            Color.WHITE,
+            Color.parseColor("#FDE047"),
+            Color.parseColor("#7DD3FC"),
+            Color.parseColor("#86EFAC")
+        )
+        private val SUB_COLOR_LABELS = arrayOf("سفید", "زرد سینمایی", "آبی روشن", "سبز ملایم")
+        private val SUB_BG_LABELS = arrayOf("خاموش (فقط سایه)", "کادر نیمه‌شفاف", "کادر مشکی")
+        private val SUB_POS_FRACTIONS = floatArrayOf(0.05f, 0.12f, 0.20f)
+        private val SUB_POS_LABELS = arrayOf("پایین", "کمی بالاتر", "بالاتر")
+        private val EQ_NAMES = arrayOf("عادی", "دیالوگ واضح", "سینما", "موزیک", "تقویت بیس")
+    }
+
+    private lateinit var playerView: PlayerView
+    private lateinit var layoutMusicMode: LinearLayout
+    private lateinit var tvMusicTitle: TextView
+    private lateinit var tvOverlayStatus: TextView
+    private lateinit var tvTopBadge: TextView
+    private lateinit var layoutPlayerQuickActions: LinearLayout
+    private lateinit var btnPlayerAudioEq: Button
+    private lateinit var btnPlayerSubSettings: Button
+    private lateinit var tvCenterHud: TextView
+    private lateinit var panelSubtitleSettings: ScrollView
+
+    private lateinit var panelNextEpisode: LinearLayout
+    private lateinit var tvNextCountdown: TextView
+    private lateinit var tvNextTitle: TextView
+    private lateinit var btnPlayNextNow: Button
+    private lateinit var btnCancelNext: Button
+
+    private lateinit var btnAudioTrack: Button
+    private lateinit var btnSubTrack: Button
+    private lateinit var btnSubFont: Button
+    private lateinit var btnSubSize: Button
+    private lateinit var btnSubColor: Button
+    private lateinit var btnSubBg: Button
+    private lateinit var btnSubPos: Button
+    private lateinit var btnSubDelayMinus: Button
+    private lateinit var btnSubDelayPlus: Button
+    private lateinit var tvSubDelayVal: TextView
+    private lateinit var btnSubBold: Button
+    private lateinit var btnSubReset: Button
+    private lateinit var btnSubClose: Button
+
+    private var player: ExoPlayer? = null
+    private var playerListener: Player.Listener? = null
+    private var equalizer: android.media.audiofx.Equalizer? = null
+    private var simpleCache: SimpleCache? = null
+    private var streamCacheDir: File? = null
+
+    private var serverAddress: String = ""
+    private var currentCacheMb: Int = 100
+    private var queueIds = ArrayList<String>()
+    private var queueTitles = ArrayList<String>()
+    private var queueIsAudio = BooleanArray(0)
+    private var queueHasSub = BooleanArray(0)
+    private var queueSubMime = ArrayList<String>()
+    private var currentIndex: Int = 0
+
+    private var currentVideoId: String = "default"
+    private var currentTitle: String = "LocalCast"
+    private var currentIsAudio: Boolean = false
+    private var currentHasSub: Boolean = false
+    private var currentSubMime: String = "application/x-subrip"
+    private var rawSubtitleText: String? = null
+    private var tempSubtitleFile: File? = null
+
+    private var fontIdx: Int = 0
+    private var sizeIdx: Int = 1
+    private var colorIdx: Int = 0
+    private var bgIdx: Int = 0
+    private var posIdx: Int = 0
+    private var subBold: Boolean = false
+    private var playbackSpeedIdx: Int = 1
+    private val playbackSpeeds = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    private var aspectModeIdx: Int = 0
+    private val sleepMinutesList = intArrayOf(0, 15, 30, 60)
+    private var sleepIdx: Int = 0
+    private val sleepStopRunnable = Runnable {
+        player?.pause()
+        showHud("تایمر خواب فعال شد")
+        finish()
+    }
+    private var lastStatusPushMs: Long = 0L
+    private var subDelayMs: Long = 0L
+    private var lastAppliedDelayMs: Long = 0L
+    private var eqPresetIndex: Int = 0
+    private var selectedAudioTrackIdx: Int = 0
+    private var selectedTextTrackIdx: Int = -1 // -1 = auto, -2 = off
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var nextCountdownSec = 5
+    private val pollingActive = AtomicBoolean(false)
+
+    private val hideHudRunnable = Runnable {
+        tvCenterHud.animate().alpha(0f).setDuration(200).withEndAction {
+            tvCenterHud.visibility = View.GONE
+            tvCenterHud.alpha = 1f
+        }.start()
+    }
+    private val savePositionRunnable = object : Runnable {
+        override fun run() {
+            saveCurrentPosition()
+            handler.postDelayed(this, SAVE_INTERVAL_MS)
+        }
+    }
+    private val countdownRunnable = object : Runnable {
+        override fun run() {
+            if (panelNextEpisode.visibility != View.VISIBLE) return
+            if (nextCountdownSec <= 0) {
+                playQueueIndex(currentIndex + 1)
+                return
+            }
+            tvNextCountdown.text = "قسمت بعدی تا $nextCountdownSec ثانیه..."
+            nextCountdownSec--
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        TvBackgroundAudio.stopAndRelease()
+        setContentView(R.layout.activity_player)
+
+        playerView = findViewById(R.id.playerView)
+        layoutMusicMode = findViewById(R.id.layoutMusicMode)
+        tvMusicTitle = findViewById(R.id.tvMusicTitle)
+        tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
+        tvTopBadge = findViewById(R.id.tvTopBadge)
+        layoutPlayerQuickActions = findViewById(R.id.layoutPlayerQuickActions)
+        btnPlayerAudioEq = findViewById(R.id.btnPlayerAudioEq)
+        btnPlayerSubSettings = findViewById(R.id.btnPlayerSubSettings)
+        tvCenterHud = findViewById(R.id.tvCenterHud)
+        panelSubtitleSettings = findViewById(R.id.panelSubtitleSettings)
+
+        panelNextEpisode = findViewById(R.id.panelNextEpisode)
+        tvNextCountdown = findViewById(R.id.tvNextCountdown)
+        tvNextTitle = findViewById(R.id.tvNextTitle)
+        btnPlayNextNow = findViewById(R.id.btnPlayNextNow)
+        btnCancelNext = findViewById(R.id.btnCancelNext)
+
+        btnAudioTrack = findViewById(R.id.btnAudioTrack)
+        btnSubTrack = findViewById(R.id.btnSubTrack)
+        btnSubFont = findViewById(R.id.btnSubFont)
+        btnSubSize = findViewById(R.id.btnSubSize)
+        btnSubColor = findViewById(R.id.btnSubColor)
+        btnSubBg = findViewById(R.id.btnSubBg)
+        btnSubPos = findViewById(R.id.btnSubPos)
+        btnSubDelayMinus = findViewById(R.id.btnSubDelayMinus)
+        btnSubDelayPlus = findViewById(R.id.btnSubDelayPlus)
+        tvSubDelayVal = findViewById(R.id.tvSubDelayVal)
+        btnSubBold = findViewById(R.id.btnSubBold)
+        btnSubReset = findViewById(R.id.btnSubReset)
+        btnSubClose = findViewById(R.id.btnSubClose)
+
+        val prefs = getSharedPreferences(PREFS_UI, MODE_PRIVATE)
+        fontIdx = prefs.getInt("sub_font_idx", 0).coerceIn(0, FONT_LABELS.lastIndex)
+        sizeIdx = prefs.getInt("sub_size_idx", 1).coerceIn(0, SUB_SIZES.lastIndex)
+        colorIdx = prefs.getInt("sub_color_idx", 0).coerceIn(0, SUB_COLORS.lastIndex)
+        subBold = prefs.getBoolean("sub_bold", false)
+        bgIdx = prefs.getInt("sub_bg_v2_idx", 0).coerceIn(0, SUB_BG_LABELS.lastIndex)
+        posIdx = prefs.getInt("sub_pos_idx", 0).coerceIn(0, SUB_POS_FRACTIONS.lastIndex)
+        eqPresetIndex = prefs.getInt("eq_preset_idx", 0).coerceIn(0, EQ_NAMES.lastIndex)
+
+        setupSubtitleSettingsPanel()
+        applySubtitleStyle()
+        if (prefs.getBoolean("is_light_theme", false)) {
+            layoutMusicMode.setBackgroundResource(R.drawable.tv_bg_gradient_light)
+            tvMusicTitle.setTextColor(Color.parseColor("#0F172A"))
+        }
+
+        btnPlayNextNow.setOnClickListener {
+            handler.removeCallbacks(countdownRunnable)
+        handler.removeCallbacks(sleepStopRunnable)
+            panelNextEpisode.visibility = View.GONE
+            playQueueIndex(currentIndex + 1)
+        }
+        btnCancelNext.setOnClickListener {
+            handler.removeCallbacks(countdownRunnable)
+            panelNextEpisode.visibility = View.GONE
+        }
+
+        btnPlayerAudioEq.setOnClickListener {
+            cycleEqualizerPreset()
+        }
+        btnPlayerSubSettings.setOnClickListener {
+            panelSubtitleSettings.visibility = View.VISIBLE
+            btnAudioTrack.requestFocus()
+        }
+
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+            tvTopBadge.visibility = visibility
+            layoutPlayerQuickActions.visibility = visibility
+        })
+
+        serverAddress = intent.getStringExtra(EXTRA_SERVER_ADDRESS) ?: run { finish(); return }
+        currentCacheMb = intent.getIntExtra(EXTRA_CACHE_MB, 100)
+        queueIds = intent.getStringArrayListExtra(EXTRA_QUEUE_IDS) ?: ArrayList()
+        queueTitles = intent.getStringArrayListExtra(EXTRA_QUEUE_TITLES) ?: ArrayList()
+        queueIsAudio = intent.getBooleanArrayExtra(EXTRA_QUEUE_IS_AUDIO) ?: BooleanArray(0)
+        queueHasSub = intent.getBooleanArrayExtra(EXTRA_QUEUE_HAS_SUB) ?: BooleanArray(0)
+        queueSubMime = intent.getStringArrayListExtra(EXTRA_QUEUE_SUB_MIME) ?: ArrayList()
+        currentIndex = intent.getIntExtra(EXTRA_START_INDEX, 0).coerceIn(0, (queueIds.size - 1).coerceAtLeast(0))
+
+        startRemotePoller()
+        playQueueIndex(currentIndex)
+    }
+
+    private fun playQueueIndex(index: Int) {
+        if (queueIds.isEmpty() || index !in queueIds.indices) return
+        saveCurrentPosition()
+        handler.removeCallbacks(countdownRunnable)
+        panelNextEpisode.visibility = View.GONE
+
+        currentIndex = index
+        currentVideoId = queueIds[index]
+        currentTitle = queueTitles.getOrElse(index) { "LocalCast" }
+        currentIsAudio = if (index < queueIsAudio.size) queueIsAudio[index] else false
+        currentHasSub = if (index < queueHasSub.size) queueHasSub[index] else false
+        currentSubMime = queueSubMime.getOrElse(index) { "application/x-subrip" }
+        subDelayMs = 0L
+        lastAppliedDelayMs = 0L
+        selectedAudioTrackIdx = 0
+        selectedTextTrackIdx = -1
+
+        updateTopBadge()
+        updateSubtitleSettingsLabels()
+
+        if (currentHasSub && !currentIsAudio) {
+            showStatus("در حال بارگذاری زیرنویس...")
+            downloadSubtitleAndLoad()
+        } else {
+            rawSubtitleText = null
+            loadCurrentMedia(null)
+        }
+    }
+
+    private fun setupSubtitleSettingsPanel() {
+        updateSubtitleSettingsLabels()
+        btnAudioTrack.setOnClickListener { cycleAudioTrack() }
+        btnSubTrack.setOnClickListener { cycleSubtitleTrack() }
+        btnSubFont.setOnClickListener {
+            fontIdx = (fontIdx + 1) % FONT_LABELS.size
+            saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+        }
+        btnSubSize.setOnClickListener {
+            sizeIdx = (sizeIdx + 1) % SUB_SIZES.size
+            saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+        }
+        btnSubColor.setOnClickListener {
+            colorIdx = (colorIdx + 1) % SUB_COLORS.size
+            saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+        }
+        btnSubBg.setOnClickListener {
+            bgIdx = (bgIdx + 1) % SUB_BG_LABELS.size
+            saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+        }
+        btnSubPos.setOnClickListener {
+            posIdx = (posIdx + 1) % SUB_POS_FRACTIONS.size
+            saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+        }
+        btnSubBold.setOnClickListener {
+            subBold = !subBold
+            saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+        }
+        btnSubReset.setOnClickListener {
+            resetSubtitleSettings()
+        }
+        btnSubDelayMinus.setOnClickListener { subDelayMs -= 500L; updateSubtitleSettingsLabels() }
+        btnSubDelayPlus.setOnClickListener { subDelayMs += 500L; updateSubtitleSettingsLabels() }
+        btnSubClose.setOnClickListener {
+            panelSubtitleSettings.visibility = View.GONE
+            if (subDelayMs != lastAppliedDelayMs) applyShiftedSubtitleReload()
+        }
+    }
+
+    private fun cycleAudioTrack() {
+        val p = player ?: return
+        val audioGroups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audioGroups.isEmpty()) {
+            btnAudioTrack.text = "ترک صدا: تک‌کانال"
+            return
+        }
+        selectedAudioTrackIdx = (selectedAudioTrackIdx + 1) % audioGroups.size
+        val chosen = audioGroups[selectedAudioTrackIdx]
+        val format = chosen.getTrackFormat(0)
+        val label = format.label ?: format.language ?: "ترک ${selectedAudioTrackIdx + 1}"
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(chosen.mediaTrackGroup, 0))
+            .build()
+        btnAudioTrack.text = "ترک صدا: $label (${selectedAudioTrackIdx + 1}/${audioGroups.size})"
+    }
+
+    private fun cycleSubtitleTrack() {
+        val p = player ?: return
+        val textGroups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (textGroups.isEmpty()) {
+            btnSubTrack.text = "زیرنویس فعال: موجود نیست"
+            return
+        }
+        selectedTextTrackIdx = when {
+            selectedTextTrackIdx == -1 -> 0
+            selectedTextTrackIdx >= textGroups.lastIndex -> -2 // off
+            selectedTextTrackIdx == -2 -> 0
+            else -> selectedTextTrackIdx + 1
+        }
+        if (selectedTextTrackIdx == -2) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            btnSubTrack.text = "زیرنویس فعال: خاموش"
+        } else {
+            val chosen = textGroups[selectedTextTrackIdx]
+            val format = chosen.getTrackFormat(0)
+            val label = format.label ?: format.language ?: "زیرنویس ${selectedTextTrackIdx + 1}"
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(chosen.mediaTrackGroup, 0))
+                .build()
+            btnSubTrack.text = "زیرنویس فعال: $label (${selectedTextTrackIdx + 1}/${textGroups.size})"
+        }
+    }
+
+    private fun saveSubPrefs() {
+        getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit()
+            .putInt("sub_font_idx", fontIdx)
+            .putInt("sub_size_idx", sizeIdx)
+            .putInt("sub_color_idx", colorIdx)
+            .putInt("sub_bg_v2_idx", bgIdx)
+            .putInt("sub_pos_idx", posIdx)
+            .putBoolean("sub_bold", subBold)
+            .apply()
+    }
+
+    private fun updateSubtitleSettingsLabels() {
+        btnSubFont.text = "فونت: ${FONT_LABELS[fontIdx]}"
+        btnSubSize.text = "اندازه: ${SUB_SIZE_LABELS[sizeIdx]}"
+        btnSubColor.text = "رنگ: ${SUB_COLOR_LABELS[colorIdx]}"
+        btnSubBg.text = "پس‌زمینه: ${SUB_BG_LABELS[bgIdx]}"
+        btnSubPos.text = "موقعیت: ${SUB_POS_LABELS[posIdx]}"
+        btnSubBold.text = if (subBold) "ضخامت: پررنگ" else "ضخامت: معمولی"
+        tvSubDelayVal.text = String.format(Locale.US, "%+.1fs", subDelayMs / 1000.0)
+    }
+
+    private fun resolveSelectedTypeface(): Typeface {
+        val base = when (fontIdx) {
+            0 -> {
+                val resId = resources.getIdentifier("vazirmatn", "font", packageName)
+                if (resId != 0) {
+                    try { ResourcesCompat.getFont(this, resId) ?: Typeface.SANS_SERIF } catch (_: Exception) { Typeface.SANS_SERIF }
+                } else Typeface.SANS_SERIF
+            }
+            2 -> Typeface.SERIF
+            3 -> Typeface.MONOSPACE
+            else -> Typeface.SANS_SERIF
+        }
+        return if (subBold) Typeface.create(base, Typeface.BOLD) else base
+    }
+
+    private fun resetSubtitleSettings() {
+        fontIdx = 0
+        sizeIdx = 1
+        colorIdx = 0
+        bgIdx = 0
+        posIdx = 0
+        subBold = false
+        val delayChanged = (subDelayMs != 0L)
+        subDelayMs = 0L
+        saveSubPrefs()
+        applySubtitleStyle()
+        updateSubtitleSettingsLabels()
+        if (delayChanged) applyShiftedSubtitleReload()
+        showHud("زیرنویس به حالت پیش‌فرض برگشت")
+    }
+
+    private fun applySubtitleStyle() {
+        val bgColor = when (bgIdx) {
+            0 -> Color.TRANSPARENT
+            1 -> Color.parseColor("#99000000")
+            else -> Color.parseColor("#E6000000")
+        }
+        val edgeType = if (bgIdx == 0) CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW else CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        playerView.subtitleView?.apply {
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setStyle(
+                CaptionStyleCompat(
+                    SUB_COLORS[colorIdx], bgColor, Color.TRANSPARENT, edgeType, Color.BLACK, resolveSelectedTypeface()
+                )
+            )
+            setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, SUB_SIZES[sizeIdx])
+            setBottomPaddingFraction(SUB_POS_FRACTIONS[posIdx])
+        }
+    }
+
+    private fun downloadSubtitleAndLoad() {
+        val idForLoad = currentVideoId
+        val mimeForLoad = currentSubMime
+        val delayForLoad = subDelayMs
+        Thread {
+            var text: String? = null
+            try {
+                val conn = (URL("http://$serverAddress/subtitle?id=$idForLoad").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                if (conn.responseCode == 200) {
+                    text = conn.inputStream.readBytes().toString(StandardCharsets.UTF_8)
+                }
+                conn.disconnect()
+            } catch (_: Exception) {}
+
+            val subUri = writeTempSubtitleFile(text, delayForLoad, mimeForLoad)
+            runOnUiThread {
+                if (currentVideoId == idForLoad) {
+                    rawSubtitleText = text
+                    loadCurrentMedia(subUri)
+                }
+            }
+        }.start()
+    }
+
+    private fun writeTempSubtitleFile(raw: String?, offsetMs: Long, mime: String = currentSubMime): Uri? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val shifted = SubtitleShifter.shift(raw, offsetMs)
+            val ext = if (mime == "text/vtt") "vtt" else "srt"
+            val file = File(applicationContext.cacheDir, "localcast_active_sub.$ext")
+            file.writeText(shifted, StandardCharsets.UTF_8)
+            tempSubtitleFile = file
+            Uri.fromFile(file)
+        } catch (_: Exception) { null }
+    }
+
+    private fun applyShiftedSubtitleReload() {
+        val raw = rawSubtitleText ?: return
+        val p = player ?: return
+        val pos = p.currentPosition
+        val wasPlaying = p.isPlaying
+        val subUri = writeTempSubtitleFile(raw, subDelayMs) ?: return
+        lastAppliedDelayMs = subDelayMs
+
+        val subConfig = MediaItem.SubtitleConfiguration.Builder(subUri)
+            .setMimeType(currentSubMime)
+            .setLanguage("fa")
+            .setLabel("زیرنویس")
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse("http://$serverAddress/video?id=$currentVideoId"))
+            .setSubtitleConfigurations(listOf(subConfig))
+            .build()
+        p.setMediaItem(mediaItem, pos)
+        p.prepare()
+        p.playWhenReady = wasPlaying
+        showHud(String.format(Locale.US, "سینک زیرنویس: %+.1fs", subDelayMs / 1000.0))
+    }
+
+    private fun ensurePlayerCreated() {
+        if (player != null) return
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(10_000, 25_000, 2_500, 5_000)
+            .setTargetBufferBytes(RAM_BUFFER_BYTES)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(15_000)
+            .setAllowCrossProtocolRedirects(true)
+
+        val dataSourceFactory = if (currentCacheMb > 0) {
+            streamCacheDir = File(applicationContext.cacheDir, "localcast_stream_cache")
+            try { streamCacheDir?.deleteRecursively() } catch (_: Exception) {}
+            streamCacheDir?.mkdirs()
+
+            val evictor = LeastRecentlyUsedCacheEvictor(currentCacheMb.toLong() * 1024L * 1024L)
+            val dbProvider = StandaloneDatabaseProvider(this)
+            simpleCache = SimpleCache(streamCacheDir!!, evictor, dbProvider)
+
+            CacheDataSource.Factory()
+                .setCache(simpleCache!!)
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else httpFactory
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(if (currentIsAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        player = ExoPlayer.Builder(this)
+            .setAudioAttributes(audioAttrs, true)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+
+        playerView.player = player
+
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_READY -> hideStatus()
+                    Player.STATE_BUFFERING -> showStatus("در حال بافر کردن...")
+                    Player.STATE_ENDED -> onMediaEnded()
+                    Player.STATE_IDLE -> {}
+                }
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                initEqualizer(audioSessionId)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                showStatus("خطا در پخش: ${error.errorCodeName}")
+            }
+        }
+        playerListener = listener
+        player?.addListener(listener)
+    }
+
+    private fun loadCurrentMedia(localSubUri: Uri?) {
+        ensurePlayerCreated()
+
+        if (currentIsAudio) {
+            tvMusicTitle.text = currentTitle
+            layoutMusicMode.visibility = View.VISIBLE
+            playerView.bringToFront()
+            tvTopBadge.bringToFront()
+            tvCenterHud.bringToFront()
+            tvOverlayStatus.bringToFront()
+            panelNextEpisode.bringToFront()
+            layoutPlayerQuickActions.bringToFront()
+            panelSubtitleSettings.bringToFront()
+            playerView.setShutterBackgroundColor(Color.TRANSPARENT)
+        } else {
+            layoutMusicMode.visibility = View.GONE
+        }
+
+        val builder = MediaItem.Builder()
+            .setUri(Uri.parse("http://$serverAddress/video?id=$currentVideoId"))
+
+        if (localSubUri != null && !currentIsAudio) {
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(localSubUri)
+                .setMimeType(currentSubMime)
+                .setLanguage("fa")
+                .setLabel("زیرنویس")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            builder.setSubtitleConfigurations(listOf(subConfig))
+        }
+
+        val p = player ?: return
+        p.setMediaItem(builder.build())
+        val savedPos = getSavedPosition(currentVideoId)
+        val watched = getSharedPreferences(PREFS_POSITIONS, MODE_PRIVATE).getBoolean("done_$currentVideoId", false)
+        if (!watched && savedPos > 10_000L && !currentIsAudio) {
+            p.seekTo(savedPos)
+            showHud("ادامه از محل قبلی")
+        }
+
+        p.prepare()
+        p.playWhenReady = true
+        showStatus("در حال آماده‌سازی $currentTitle ...")
+        handler.removeCallbacks(savePositionRunnable)
+        handler.postDelayed(savePositionRunnable, SAVE_INTERVAL_MS)
+    }
+
+    private fun onMediaEnded() {
+        markWatched(currentVideoId)
+        val nextIdx = currentIndex + 1
+        if (nextIdx in queueIds.indices) {
+            tvNextTitle.text = queueTitles.getOrElse(nextIdx) { "قسمت بعدی" }
+            nextCountdownSec = 5
+            panelNextEpisode.visibility = View.VISIBLE
+            btnPlayNextNow.requestFocus()
+            handler.removeCallbacks(countdownRunnable)
+            handler.post(countdownRunnable)
+        } else {
+            showStatus("پخش به پایان رسید")
+        }
+    }
+
+    private fun startRemotePoller() {
+        if (!pollingActive.compareAndSet(false, true)) return
+        Thread {
+            while (pollingActive.get()) {
+                try {
+                    val conn = (URL("http://$serverAddress/remote/poll").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 2000
+                        readTimeout = 2000
+                    }
+                    if (conn.responseCode == 200) {
+                        val cmd = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("cmd")
+                        if (cmd.isNotBlank()) {
+                            runOnUiThread { executeRemoteCommand(cmd) }
+                        }
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastStatusPushMs >= 1500L) {
+                        lastStatusPushMs = now
+                        pushLiveStatusToPhone()
+                    }
+                    conn.disconnect()
+                } catch (_: Exception) {}
+                try { Thread.sleep(1200L) } catch (_: Exception) { break }
+            }
+        }.start()
+    }
+
+    private fun pushLiveStatusToPhone() {
+        var title = currentTitle
+        var pos = 0L
+        var dur = 0L
+        var playing = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        runOnUiThread {
+            try {
+                val p = player
+                if (p != null) {
+                    pos = p.currentPosition.coerceAtLeast(0L)
+                    dur = p.duration.coerceAtLeast(0L)
+                    playing = p.isPlaying
+                }
+            } catch (_: Exception) {}
+            latch.countDown()
+        }
+        try { latch.await(400L, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+        var conn: HttpURLConnection? = null
+        try {
+            val encTitle = java.net.URLEncoder.encode(title, "UTF-8")
+            val urlStr = "http://$serverAddress/remote/status?title=$encTitle&pos=$pos&dur=$dur&playing=${if (playing) "1" else "0"}"
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 1500
+                readTimeout = 1500
+            }
+            conn.responseCode
+        } catch (_: Exception) {
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    private fun executeRemoteCommand(cmd: String) {
+        if (isFinishing || isDestroyed) return
+        val p = player ?: return
+        when {
+            cmd == "toggle" -> {
+                if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
+                else { p.play(); showHud("▶ ادامه") }
+            }
+            cmd == "seek_fwd" -> {
+                p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
+                showHud("۱۰ ثانیه جلو ⏩")
+            }
+            cmd == "seek_back" -> {
+                p.seekTo((p.currentPosition - SEEK_STEP_MS).coerceAtLeast(0L))
+                showHud("⏪ ۱۰ ثانیه عقب")
+            }
+            cmd == "next" -> if (currentIndex + 1 in queueIds.indices) playQueueIndex(currentIndex + 1)
+            cmd == "prev" -> if (currentIndex - 1 in queueIds.indices) playQueueIndex(currentIndex - 1)
+            cmd.startsWith("play_item:") -> {
+                val id = cmd.removePrefix("play_item:")
+                val idx = queueIds.indexOf(id)
+                if (idx >= 0) playQueueIndex(idx)
+            }
+            cmd == "eq:cycle" -> {
+                cycleEqualizerPreset()
+            }
+            cmd == "sub:cycle" -> {
+                cycleSubtitleTrack()
+                showHud(btnSubTrack.text.toString())
+            }
+            cmd == "sub_font:cycle" -> {
+                fontIdx = (fontIdx + 1) % FONT_LABELS.size
+                saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+                showHud("فونت زیرنویس: ${FONT_LABELS[fontIdx]}")
+            }
+            cmd == "sub_size:cycle" -> {
+                sizeIdx = (sizeIdx + 1) % SUB_SIZES.size
+                saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+                showHud("اندازه زیرنویس: ${SUB_SIZE_LABELS[sizeIdx]}")
+            }
+            cmd == "sub_color:cycle" -> {
+                colorIdx = (colorIdx + 1) % SUB_COLORS.size
+                saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+                showHud("رنگ زیرنویس: ${SUB_COLOR_LABELS[colorIdx]}")
+            }
+            cmd == "sub_bg:cycle" -> {
+                bgIdx = (bgIdx + 1) % SUB_BG_LABELS.size
+                saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+                showHud("پس‌زمینه زیرنویس: ${SUB_BG_LABELS[bgIdx]}")
+            }
+            cmd == "sub_pos:cycle" -> {
+                posIdx = (posIdx + 1) % SUB_POS_LABELS.size
+                saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+                showHud("موقعیت زیرنویس: ${SUB_POS_LABELS[posIdx]}")
+            }
+            cmd == "sub_bold:toggle" -> {
+                subBold = !subBold
+                saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
+                showHud(if (subBold) "ضخامت زیرنویس: پررنگ" else "ضخامت زیرنویس: معمولی")
+            }
+            cmd == "sub_delay:-500" -> {
+                subDelayMs -= 500L
+                updateSubtitleSettingsLabels()
+                applyShiftedSubtitleReload()
+                showHud(String.format(Locale.US, "زمان زیرنویس: %+.1fs", subDelayMs / 1000.0))
+            }
+            cmd == "sub_delay:+500" -> {
+                subDelayMs += 500L
+                updateSubtitleSettingsLabels()
+                applyShiftedSubtitleReload()
+                showHud(String.format(Locale.US, "زمان زیرنویس: %+.1fs", subDelayMs / 1000.0))
+            }
+            cmd == "sub_delay:0" -> {
+                subDelayMs = 0L
+                updateSubtitleSettingsLabels()
+                applyShiftedSubtitleReload()
+                showHud("زمان زیرنویس: 0.0s")
+            }
+            cmd == "sub_reset" -> {
+                resetSubtitleSettings()
+            }
+            cmd.startsWith("seek_to:") -> {
+                val targetMs = cmd.removePrefix("seek_to:").toLongOrNull()
+                if (targetMs != null) {
+                    p.seekTo(targetMs.coerceAtLeast(0L))
+                    val sec = (targetMs / 1000L).coerceAtLeast(0L)
+                    showHud(String.format(Locale.US, "پرش به %02d:%02d", sec / 60L, sec % 60L))
+                }
+            }
+            cmd == "vol:up" -> {
+                val am = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager
+                am?.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+                showHud("صدا +")
+            }
+            cmd == "vol:down" -> {
+                val am = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager
+                am?.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+                showHud("صدا −")
+            }
+            cmd == "mute:toggle" -> {
+                val am = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager
+                am?.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_TOGGLE_MUTE, android.media.AudioManager.FLAG_SHOW_UI)
+                showHud("بی‌صدا / وصل صدا")
+            }
+            cmd == "speed:cycle" -> {
+                playbackSpeedIdx = (playbackSpeedIdx + 1) % playbackSpeeds.size
+                val spd = playbackSpeeds[playbackSpeedIdx]
+                p.setPlaybackSpeed(spd)
+                showHud("سرعت پخش: ${spd}×")
+            }
+            cmd == "aspect:cycle" -> {
+                aspectModeIdx = (aspectModeIdx + 1) % 3
+                val mode = when (aspectModeIdx) {
+                    0 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    1 -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                }
+                val label = when (aspectModeIdx) {
+                    0 -> "استاندارد (Fit)"
+                    1 -> "تمام‌صفحه (Fill)"
+                    else -> "زوم (Zoom)"
+                }
+                playerView.resizeMode = mode
+                showHud("کادر تصویر: $label")
+            }
+            cmd == "sleep:cycle" -> {
+                handler.removeCallbacks(sleepStopRunnable)
+                sleepIdx = (sleepIdx + 1) % sleepMinutesList.size
+                val mins = sleepMinutesList[sleepIdx]
+                if (mins > 0) {
+                    handler.postDelayed(sleepStopRunnable, mins * 60_000L)
+                    showHud("تایمر خواب: $mins دقیقه")
+                } else {
+                    showHud("تایمر خواب: خاموش")
+                }
+            }
+            cmd == "stop_exit" || cmd == "stop_bg" -> {
+                p.pause()
+                playerView.player = null
+                TvBackgroundAudio.stopAndRelease()
+                finish()
+            }
+            cmd == "audio:cycle" -> {
+                val audioGroup = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (audioGroup.isNotEmpty()) {
+                    selectedAudioTrackIdx = (selectedAudioTrackIdx + 1) % audioGroup.size
+                    val target = audioGroup[selectedAudioTrackIdx]
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setOverrideForType(androidx.media3.common.TrackSelectionOverride(target.mediaTrackGroup, 0))
+                        .build()
+                    showHud("صدا: ترک ${selectedAudioTrackIdx + 1}")
+                }
+            }
+        }
+    }
+
+    private fun updateTopBadge() {
+        val cacheLabel = if (currentCacheMb == 0) "رم" else "کش ${currentCacheMb}MB"
+        tvTopBadge.text = "$currentTitle  •  $cacheLabel  •  صدا: ${EQ_NAMES[eqPresetIndex]}"
+        if (::btnPlayerAudioEq.isInitialized) {
+            btnPlayerAudioEq.text = "صدا: ${EQ_NAMES[eqPresetIndex]}"
+        }
+    }
+
+    private fun cycleEqualizerPreset() {
+        eqPresetIndex = (eqPresetIndex + 1) % EQ_NAMES.size
+        getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit().putInt("eq_preset_idx", eqPresetIndex).apply()
+        applyEqualizerPreset()
+        updateTopBadge()
+        showHud("اکولایزر: ${EQ_NAMES[eqPresetIndex]}")
+    }
+
+    // Pure Audio Bypass: completely release Equalizer when preset is Flat (0)
+    private fun initEqualizer(audioSessionId: Int) {
+        if (eqPresetIndex == 0 || audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) {
+            try { equalizer?.release() } catch (_: Exception) {}
+            equalizer = null
+            return
+        }
+        try {
+            equalizer?.release()
+            equalizer = android.media.audiofx.Equalizer(0, audioSessionId).apply { enabled = true }
+            applyEqualizerPreset()
+        } catch (_: Exception) {
+            equalizer = null
+        }
+    }
+
+    private fun applyEqualizerPreset() {
+        if (eqPresetIndex == 0) {
+            try {
+                equalizer?.enabled = false
+                equalizer?.release()
+            } catch (_: Exception) {}
+            equalizer = null
+            return
+        }
+        if (equalizer == null) {
+            val sessionId = player?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+            if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
+                try { equalizer = android.media.audiofx.Equalizer(0, sessionId).apply { enabled = true } }
+                catch (_: Exception) { equalizer = null; return }
+            }
+        }
+        val eq = equalizer ?: return
+        try {
+            eq.enabled = true
+            val range = eq.bandLevelRange
+            val min = range[0].toInt()
+            val max = range[1].toInt()
+            val bands = eq.numberOfBands.toInt()
+            for (b in 0 until bands) {
+                val freq = eq.getCenterFreq(b.toShort()) / 1000
+                val ratio = when (eqPresetIndex) {
+                    1 -> when { freq < 250 -> -0.25f; freq in 800..4000 -> 0.55f; else -> 0.1f }
+                    2 -> when { freq < 160 -> 0.45f; freq in 250..1000 -> -0.05f; freq > 4000 -> 0.35f; else -> 0.1f }
+                    3 -> when { freq < 180 -> 0.35f; freq in 500..2000 -> -0.15f; freq > 5000 -> 0.40f; else -> 0.05f }
+                    4 -> when { freq < 150 -> 0.70f; freq in 150..350 -> 0.35f; else -> 0.0f }
+                    else -> 0.0f
+                }
+                val level = if (ratio >= 0f) (ratio * max).toInt() else (-ratio * min).toInt()
+                eq.setBandLevel(b.toShort(), level.coerceIn(min, max).toShort())
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (panelNextEpisode.visibility == View.VISIBLE && event.keyCode == KeyEvent.KEYCODE_BACK) {
+                handler.removeCallbacks(countdownRunnable)
+                panelNextEpisode.visibility = View.GONE
+                return true
+            }
+            if (panelSubtitleSettings.visibility == View.VISIBLE) {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    panelSubtitleSettings.visibility = View.GONE
+                    if (subDelayMs != lastAppliedDelayMs) applyShiftedSubtitleReload()
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+
+            val p = player
+            if (p != null) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
+                        showHud("۱۰ ثانیه جلو ⏩")
+                        playerView.showController()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        p.seekTo((p.currentPosition - SEEK_STEP_MS).coerceAtLeast(0L))
+                        showHud("⏪ ۱۰ ثانیه عقب")
+                        playerView.showController()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> {
+                        if (!playerView.isControllerFullyVisible) {
+                            panelSubtitleSettings.visibility = View.VISIBLE
+                            btnAudioTrack.requestFocus()
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (!playerView.isControllerFullyVisible) {
+                            cycleEqualizerPreset()
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (!playerView.isControllerFullyVisible) {
+                            if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
+                            else { p.play(); showHud("▶ ادامه") }
+                            playerView.showController()
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
+                        else { p.play(); showHud("▶ ادامه") }
+                        playerView.showController()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun showHud(msg: String) {
+        handler.removeCallbacks(hideHudRunnable)
+        tvCenterHud.text = msg
+        tvCenterHud.alpha = 1f
+        tvCenterHud.visibility = View.VISIBLE
+        handler.postDelayed(hideHudRunnable, 1100L)
+    }
+
+    private fun saveCurrentPosition() {
+        val p = player ?: return
+        if (currentVideoId == "default") return
+        val pos = p.currentPosition
+        val dur = p.duration
+        if (pos > 10_000L) {
+            val editor = getSharedPreferences(PREFS_POSITIONS, MODE_PRIVATE).edit()
+            editor.putLong(currentVideoId, pos)
+            if (dur > 0L) {
+                editor.putLong("dur_$currentVideoId", dur)
+                if (pos >= (dur * 0.92).toLong()) {
+                    editor.putBoolean("done_$currentVideoId", true)
+                }
+            }
+            editor.apply()
+        }
+    }
+
+    private fun getSavedPosition(videoId: String): Long {
+        if (videoId == "default") return 0L
+        return getSharedPreferences(PREFS_POSITIONS, MODE_PRIVATE).getLong(videoId, 0L)
+    }
+
+    private fun markWatched(videoId: String) {
+        if (videoId == "default") return
+        getSharedPreferences(PREFS_POSITIONS, MODE_PRIVATE).edit()
+            .putBoolean("done_$videoId", true)
+            .remove(videoId)
+            .apply()
+    }
+
+    private fun showStatus(msg: String) {
+        tvOverlayStatus.text = msg
+        tvOverlayStatus.visibility = View.VISIBLE
+    }
+
+    private fun hideStatus() {
+        tvOverlayStatus.visibility = View.GONE
+    }
+
+    override fun onPause() {
+        saveCurrentPosition()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        pollingActive.set(false)
+        handler.removeCallbacks(savePositionRunnable)
+        handler.removeCallbacks(hideHudRunnable)
+        handler.removeCallbacks(countdownRunnable)
+        saveCurrentPosition()
+        super.onDestroy()
+        val activePlayer = player
+        val keepAudioAlive = currentIsAudio && activePlayer != null &&
+            (try { activePlayer.isPlaying || activePlayer.playWhenReady } catch (_: Exception) { false })
+        if (keepAudioAlive && activePlayer != null) {
+            playerListener?.let { try { activePlayer.removeListener(it) } catch (_: Exception) {} }
+            playerListener = null
+            playerView.player = null
+            val audioUrls = ArrayList<String>()
+            val audioTitles = ArrayList<String>()
+            var audioIdx = -1
+            for (i in queueIds.indices) {
+                val isAud = i < queueIsAudio.size && queueIsAudio[i]
+                if (isAud) {
+                    if (i == currentIndex) audioIdx = audioUrls.size
+                    audioUrls.add("http://$serverAddress/video?id=${queueIds[i]}")
+                    audioTitles.add(queueTitles.getOrElse(i) { "موزیک" })
+                }
+            }
+            TvBackgroundAudio.handoff(
+                applicationContext,
+                activePlayer,
+                equalizer,
+                simpleCache,
+                streamCacheDir,
+                tempSubtitleFile,
+                currentTitle,
+                audioUrls,
+                audioTitles,
+                audioIdx
+            )
+            equalizer = null
+            player = null
+            simpleCache = null
+            streamCacheDir = null
+            tempSubtitleFile = null
+        } else {
+            try { equalizer?.release() } catch (_: Exception) {}
+            equalizer = null
+            playerListener?.let { l -> try { player?.removeListener(l) } catch (_: Exception) {} }
+            playerListener = null
+            playerView.player = null
+            player?.release()
+            player = null
+            try { simpleCache?.release() } catch (_: Exception) {}
+            simpleCache = null
+            try { streamCacheDir?.deleteRecursively() } catch (_: Exception) {}
+            try { tempSubtitleFile?.delete() } catch (_: Exception) {}
+        }
+    }
+}

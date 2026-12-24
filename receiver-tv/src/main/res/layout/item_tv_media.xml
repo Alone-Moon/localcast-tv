@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cardMediaRoot"
+    android:layout_width="match_parent"
+    android:layout_height="196dp"
+    android:layout_margin="6dp"
+    android:background="@drawable/tv_media_card_bg"
+    android:clickable="true"
+    android:focusable="true"
+    android:orientation="vertical"
+    android:padding="12dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+    <FrameLayout
+        android:id="@+id/thumbBox"
+        android:layout_width="match_parent"
+        android:layout_height="102dp"
+        android:background="@drawable/tv_thumb_video"
+        android:clipChildren="true"
+        android:clipToPadding="true">
+
+        <ImageView
+            android:id="@+id/ivThumbIcon"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_video" />
+
+        <ImageView
+            android:id="@+id/ivTvThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvSubBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="6dp"
+            android:background="#BF000000"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp"
+            android:text="زیرنویس"
+            android:textColor="#7DD3FC"
+            android:textSize="9sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvWatchedBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="6dp"
+            android:background="#CC16A34A"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp"
+            android:text="✓"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <!-- Thin Watched Progress Bar -->
+        <ProgressBar
+            android:id="@+id/pbCardProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_gravity="bottom"
+            android:max="100"
+            android:progress="0"
+            android:progressTint="#38BDF8"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/tvCardTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:text="نام فایل"
+        android:textColor="@color/tv_text_primary"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvCardMeta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:text="1.4 GB • ویدیو"
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="10sp" />
+</LinearLayout>
