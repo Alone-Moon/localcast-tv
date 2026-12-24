@@ -1,7 +1,14 @@
 package ir.localcast.tv
 
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.ProgressBar
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -75,8 +82,21 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private lateinit var playerView: PlayerView
-    private lateinit var layoutMusicMode: LinearLayout
+    private lateinit var layoutMusicMode: FrameLayout
+    private lateinit var musicBgGradient: View
+    private lateinit var musicParticlesView: MusicParticlesView
+    private lateinit var btnToggleParticles: Button
+    private lateinit var musicCoverCard: FrameLayout
+    private lateinit var ivMusicPlaceholder: ImageView
+    private lateinit var ivMusicCoverArt: ImageView
     private lateinit var tvMusicTitle: TextView
+    private lateinit var tvMusicSubtitle: TextView
+    private lateinit var pbMusicProgress: ProgressBar
+    private lateinit var tvMusicElapsed: TextView
+    private lateinit var tvMusicRemaining: TextView
+    private var musicParticlesEnabled: Boolean = true
+    private var askedVisualizerPerm: Boolean = false
+    private val REQ_VISUALIZER_PERM = 904
     private lateinit var tvOverlayStatus: TextView
     private lateinit var tvTopBadge: TextView
     private lateinit var layoutPlayerQuickActions: LinearLayout
@@ -161,6 +181,28 @@ class PlayerActivity : AppCompatActivity() {
             tvCenterHud.alpha = 1f
         }.start()
     }
+    private val musicProgressRunnable = object : Runnable {
+        override fun run() {
+            if (!currentIsAudio || isFinishing || isDestroyed) return
+            val p = player
+            if (p != null) {
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                val dur = p.duration.coerceAtLeast(0L)
+                if (dur > 0L) {
+                    val frac = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
+                    pbMusicProgress.progress = frac
+                    tvMusicElapsed.text = formatTimeShort(pos)
+                    tvMusicRemaining.text = "-${formatTimeShort((dur - pos).coerceAtLeast(0L))}"
+                } else {
+                    pbMusicProgress.progress = 0
+                    tvMusicElapsed.text = formatTimeShort(pos)
+                    tvMusicRemaining.text = "-0:00"
+                }
+                musicParticlesView.setPlaying(p.isPlaying)
+            }
+            handler.postDelayed(this, 500L)
+        }
+    }
     private val savePositionRunnable = object : Runnable {
         override fun run() {
             saveCurrentPosition()
@@ -188,7 +230,19 @@ class PlayerActivity : AppCompatActivity() {
 
         playerView = findViewById(R.id.playerView)
         layoutMusicMode = findViewById(R.id.layoutMusicMode)
+        musicBgGradient = findViewById(R.id.musicBgGradient)
+        musicParticlesView = findViewById(R.id.musicParticlesView)
+        btnToggleParticles = findViewById(R.id.btnToggleParticles)
+        musicCoverCard = findViewById(R.id.musicCoverCard)
+        ivMusicPlaceholder = findViewById(R.id.ivMusicPlaceholder)
+        ivMusicCoverArt = findViewById(R.id.ivMusicCoverArt)
         tvMusicTitle = findViewById(R.id.tvMusicTitle)
+        tvMusicSubtitle = findViewById(R.id.tvMusicSubtitle)
+        pbMusicProgress = findViewById(R.id.pbMusicProgress)
+        tvMusicElapsed = findViewById(R.id.tvMusicElapsed)
+        tvMusicRemaining = findViewById(R.id.tvMusicRemaining)
+        musicCoverCard.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        musicCoverCard.clipToOutline = true
         tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
         tvTopBadge = findViewById(R.id.tvTopBadge)
         layoutPlayerQuickActions = findViewById(R.id.layoutPlayerQuickActions)
@@ -228,10 +282,23 @@ class PlayerActivity : AppCompatActivity() {
 
         setupSubtitleSettingsPanel()
         applySubtitleStyle()
-        if (prefs.getBoolean("is_light_theme", false)) {
-            layoutMusicMode.setBackgroundResource(R.drawable.tv_bg_gradient_light)
-            tvMusicTitle.setTextColor(Color.parseColor("#0F172A"))
+        musicParticlesEnabled = prefs.getBoolean("music_particles_enabled", true)
+        musicParticlesView.setEffectEnabled(musicParticlesEnabled)
+        btnToggleParticles.text = if (musicParticlesEnabled) "ذرات: روشن" else "ذرات: خاموش"
+        btnToggleParticles.setOnClickListener {
+            musicParticlesEnabled = !musicParticlesEnabled
+            getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit()
+                .putBoolean("music_particles_enabled", musicParticlesEnabled)
+                .apply()
+            musicParticlesView.setEffectEnabled(musicParticlesEnabled)
+            btnToggleParticles.text = if (musicParticlesEnabled) "ذرات: روشن" else "ذرات: خاموش"
+            if (musicParticlesEnabled) {
+                player?.audioSessionId?.let { sid -> musicParticlesView.attachAudioSession(sid) }
+                musicParticlesView.setPlaying(player?.isPlaying == true)
+            }
+            showHud(if (musicParticlesEnabled) "ذرات ریتمیک روشن شد" else "ذرات ریتمیک خاموش شد")
         }
+        applyMusicAmbientColors(Color.parseColor("#7F1D1D"), Color.parseColor("#F43F5E"))
 
         btnPlayNextNow.setOnClickListener {
             handler.removeCallbacks(countdownRunnable)
@@ -575,6 +642,15 @@ class PlayerActivity : AppCompatActivity() {
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 initEqualizer(audioSessionId)
+                if (currentIsAudio && musicParticlesEnabled) {
+                    musicParticlesView.attachAudioSession(audioSessionId)
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (currentIsAudio) {
+                    musicParticlesView.setPlaying(isPlaying)
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -589,18 +665,47 @@ class PlayerActivity : AppCompatActivity() {
         ensurePlayerCreated()
 
         if (currentIsAudio) {
-            tvMusicTitle.text = currentTitle
+            val parts = currentTitle.split(" - ", " — ", limit = 2)
+            var audioPos = 0
+            var audioTotal = 0
+            for (i in queueIds.indices) {
+                if (i < queueIsAudio.size && queueIsAudio[i]) {
+                    audioTotal++
+                    if (i == currentIndex) audioPos = audioTotal
+                }
+            }
+            val trackBadge = if (audioTotal > 1 && audioPos > 0) "  ·  $audioPos / $audioTotal" else ""
+            if (parts.size == 2 && parts[1].isNotBlank()) {
+                tvMusicTitle.text = parts[1].trim()
+                tvMusicSubtitle.text = "${parts[0].trim()}$trackBadge"
+            } else {
+                tvMusicTitle.text = currentTitle
+                tvMusicSubtitle.text = "LocalCast · در حال پخش موسیقی$trackBadge"
+            }
+            pbMusicProgress.progress = 0
+            tvMusicElapsed.text = "0:00"
+            tvMusicRemaining.text = "-0:00"
+            playerView.useController = false
+            playerView.setShutterBackgroundColor(Color.TRANSPARENT)
             layoutMusicMode.visibility = View.VISIBLE
-            playerView.bringToFront()
-            tvTopBadge.bringToFront()
+            layoutMusicMode.bringToFront()
             tvCenterHud.bringToFront()
             tvOverlayStatus.bringToFront()
             panelNextEpisode.bringToFront()
-            layoutPlayerQuickActions.bringToFront()
-            panelSubtitleSettings.bringToFront()
-            playerView.setShutterBackgroundColor(Color.TRANSPARENT)
+            musicParticlesView.setEffectEnabled(musicParticlesEnabled)
+            musicParticlesView.setPlaying(true)
+            if (musicParticlesEnabled) {
+                ensureVisualizerPermissionAndAttach(player?.audioSessionId ?: -1)
+            }
+            loadMusicCoverAndTheme(currentVideoId)
+            handler.removeCallbacks(musicProgressRunnable)
+            handler.post(musicProgressRunnable)
         } else {
+            handler.removeCallbacks(musicProgressRunnable)
+            musicParticlesView.setPlaying(false)
+            musicParticlesView.releaseVisualizer()
             layoutMusicMode.visibility = View.GONE
+            playerView.useController = true
         }
 
         val builder = MediaItem.Builder()
@@ -695,7 +800,7 @@ class PlayerActivity : AppCompatActivity() {
         var conn: HttpURLConnection? = null
         try {
             val encTitle = java.net.URLEncoder.encode(title, "UTF-8")
-            val urlStr = "http://$serverAddress/remote/status?title=$encTitle&pos=$pos&dur=$dur&playing=${if (playing) "1" else "0"}"
+            val urlStr = "http://$serverAddress/remote/status?title=$encTitle&pos=$pos&dur=$dur&playing=${if (playing) "1" else "0"}&particles=${if (musicParticlesEnabled) "1" else "0"}"
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 1500
                 readTimeout = 1500
@@ -732,6 +837,19 @@ class PlayerActivity : AppCompatActivity() {
             }
             cmd == "eq:cycle" -> {
                 cycleEqualizerPreset()
+            }
+            cmd == "particles:toggle" -> {
+                musicParticlesEnabled = !musicParticlesEnabled
+                getSharedPreferences(PREFS_UI, MODE_PRIVATE).edit()
+                    .putBoolean("music_particles_enabled", musicParticlesEnabled)
+                    .apply()
+                musicParticlesView.setEffectEnabled(musicParticlesEnabled)
+                btnToggleParticles.text = if (musicParticlesEnabled) "ذرات: روشن" else "ذرات: خاموش"
+                if (musicParticlesEnabled && currentIsAudio) {
+                    musicParticlesView.attachAudioSession(p.audioSessionId)
+                    musicParticlesView.setPlaying(p.isPlaying)
+                }
+                showHud(if (musicParticlesEnabled) "ذرات ریتمیک روشن شد" else "ذرات ریتمیک خاموش شد")
             }
             cmd == "sub:cycle" -> {
                 cycleSubtitleTrack()
@@ -955,16 +1073,20 @@ class PlayerActivity : AppCompatActivity() {
                     KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                         p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
                         showHud("۱۰ ثانیه جلو ⏩")
-                        playerView.showController()
+                        if (!currentIsAudio) playerView.showController()
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
                         p.seekTo((p.currentPosition - SEEK_STEP_MS).coerceAtLeast(0L))
                         showHud("⏪ ۱۰ ثانیه عقب")
-                        playerView.showController()
+                        if (!currentIsAudio) playerView.showController()
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> {
+                        if (currentIsAudio) {
+                            btnToggleParticles.requestFocus()
+                            return true
+                        }
                         if (!playerView.isControllerFullyVisible) {
                             panelSubtitleSettings.visibility = View.VISIBLE
                             btnAudioTrack.requestFocus()
@@ -978,10 +1100,13 @@ class PlayerActivity : AppCompatActivity() {
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (currentIsAudio && btnToggleParticles.hasFocus()) {
+                            return super.dispatchKeyEvent(event)
+                        }
                         if (!playerView.isControllerFullyVisible) {
                             if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
                             else { p.play(); showHud("▶ ادامه") }
-                            playerView.showController()
+                            if (!currentIsAudio) playerView.showController()
                             return true
                         }
                     }
@@ -995,6 +1120,146 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun ensureVisualizerPermissionAndAttach(sessionId: Int) {
+        if (!musicParticlesEnabled) return
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            if (sessionId > 0) musicParticlesView.attachAudioSession(sessionId)
+        } else if (!askedVisualizerPerm && android.os.Build.VERSION.SDK_INT >= 23) {
+            askedVisualizerPerm = true
+            try {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_VISUALIZER_PERM)
+            } catch (_: Exception) {}
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_VISUALIZER_PERM &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            musicParticlesEnabled && currentIsAudio
+        ) {
+            player?.audioSessionId?.let { sid -> musicParticlesView.attachAudioSession(sid) }
+        }
+    }
+
+    private fun formatTimeShort(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val m = totalSec / 60L
+        val s = totalSec % 60L
+        return if (m >= 60L) {
+            String.format(Locale.US, "%d:%02d:%02d", m / 60L, m % 60L, s)
+        } else {
+            String.format(Locale.US, "%d:%02d", m, s)
+        }
+    }
+
+    private fun applyMusicAmbientColors(dominantColor: Int, accentColor: Int) {
+        val darkCorner = Color.rgb(
+            (Color.red(dominantColor) * 0.62f).toInt().coerceIn(0, 255),
+            (Color.green(dominantColor) * 0.62f).toInt().coerceIn(0, 255),
+            (Color.blue(dominantColor) * 0.62f).toInt().coerceIn(0, 255)
+        )
+        val midTone = Color.rgb(
+            (Color.red(dominantColor) * 0.28f + 18f).toInt().coerceIn(0, 255),
+            (Color.green(dominantColor) * 0.28f + 18f).toInt().coerceIn(0, 255),
+            (Color.blue(dominantColor) * 0.28f + 22f).toInt().coerceIn(0, 255)
+        )
+        val deepCharcoal = Color.parseColor("#18181D")
+        val grad = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(darkCorner, midTone, deepCharcoal)
+        )
+        musicBgGradient.background = grad
+        pbMusicProgress.progressTintList = ColorStateList.valueOf(accentColor)
+        musicParticlesView.setAccentColor(accentColor)
+    }
+
+    private fun extractCoverColors(bmp: Bitmap): Pair<Int, Int> {
+        val scaled = try { Bitmap.createScaledBitmap(bmp, 24, 24, true) } catch (_: Exception) { bmp }
+        var sumR = 0L; var sumG = 0L; var sumB = 0L; var count = 0L
+        var bestAccent = Color.parseColor("#F43F5E")
+        var bestScore = -1f
+        val hsv = FloatArray(3)
+        for (y in 0 until scaled.height) {
+            for (x in 0 until scaled.width) {
+                val c = scaled.getPixel(x, y)
+                val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+                sumR += r; sumG += g; sumB += b; count++
+                Color.colorToHSV(c, hsv)
+                val sat = hsv[1]; val valB = hsv[2]
+                // Favor saturated, mid-to-bright tones for crisp progress bar & particles
+                val score = sat * 1.4f + (if (valB in 0.35f..0.95f) 0.6f else 0.1f)
+                if (score > bestScore && sat > 0.18f && valB > 0.25f) {
+                    bestScore = score
+                    bestAccent = c
+                }
+            }
+        }
+        if (scaled !== bmp) {
+            try { scaled.recycle() } catch (_: Exception) {}
+        }
+        val avg = if (count > 0L) {
+            Color.rgb((sumR / count).toInt(), (sumG / count).toInt(), (sumB / count).toInt())
+        } else {
+            Color.parseColor("#2A2A34")
+        }
+        // Brighten accent slightly if too dark
+        Color.colorToHSV(bestAccent, hsv)
+        if (hsv[2] < 0.72f) hsv[2] = 0.85f
+        val finalAccent = if (bestScore > 0f) Color.HSVToColor(hsv) else Color.parseColor("#E4E4E7")
+        val finalDom = if (bestScore > 0f) bestAccent else avg
+        return Pair(finalDom, finalAccent)
+    }
+
+    private fun loadMusicCoverAndTheme(mediaId: String) {
+        ivMusicCoverArt.tag = mediaId
+        ivMusicCoverArt.visibility = View.GONE
+        ivMusicPlaceholder.visibility = View.VISIBLE
+        Thread {
+            var bmp: Bitmap? = null
+            // Check shared TV disk cache first (zero network wait)
+            try {
+                val safe = mediaId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val f = File(applicationContext.cacheDir, "tv_thumbs_v2/$safe.jpg")
+                if (f.exists() && f.length() > 100L) {
+                    bmp = BitmapFactory.decodeFile(f.absolutePath)
+                }
+            } catch (_: Exception) {}
+
+            if (bmp == null && serverAddress.isNotBlank()) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL("http://$serverAddress/thumb?id=$mediaId").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 3500
+                        readTimeout = 3500
+                    }
+                    if (conn.responseCode == 200) {
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        bmp = TvPlaylistAdapter.decodeSampledBitmap(bytes, 512, 512)
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                }
+            }
+
+            val loaded = bmp ?: return@Thread
+            val (dom, acc) = extractCoverColors(loaded)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && ivMusicCoverArt.tag == mediaId) {
+                    ivMusicCoverArt.setImageBitmap(loaded)
+                    ivMusicCoverArt.visibility = View.VISIBLE
+                    ivMusicPlaceholder.visibility = View.GONE
+                    applyMusicAmbientColors(dom, acc)
+                }
+            }
+        }.start()
     }
 
     private fun showHud(msg: String) {
@@ -1046,8 +1311,23 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        handler.removeCallbacks(musicProgressRunnable)
+        musicParticlesView.setPlaying(false)
+        musicParticlesView.releaseVisualizer()
         saveCurrentPosition()
         super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (currentIsAudio && layoutMusicMode.visibility == View.VISIBLE) {
+            handler.removeCallbacks(musicProgressRunnable)
+            handler.post(musicProgressRunnable)
+            if (musicParticlesEnabled) {
+                musicParticlesView.setPlaying(player?.isPlaying == true)
+                player?.audioSessionId?.let { sid -> musicParticlesView.attachAudioSession(sid) }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -1055,6 +1335,9 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(savePositionRunnable)
         handler.removeCallbacks(hideHudRunnable)
         handler.removeCallbacks(countdownRunnable)
+        handler.removeCallbacks(musicProgressRunnable)
+        handler.removeCallbacks(sleepStopRunnable)
+        musicParticlesView.releaseVisualizer()
         saveCurrentPosition()
         super.onDestroy()
         val activePlayer = player

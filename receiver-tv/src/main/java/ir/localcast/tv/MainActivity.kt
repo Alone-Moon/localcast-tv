@@ -40,7 +40,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvMainFrame: FrameLayout
     private lateinit var ivHeroBackdrop: ImageView
     private lateinit var viewBackdropScrim: View
-    private lateinit var rootTvScroll: ScrollView
+    private lateinit var rootTvScroll: androidx.core.widget.NestedScrollView
     private lateinit var tvDrawerContainer: ScrollView
     private lateinit var btnTvOpenMenu: ImageButton
     private lateinit var btnTvCloseMenu: Button
@@ -133,6 +133,8 @@ class MainActivity : AppCompatActivity() {
         attachFocusZoom(btnTvOpenMenu, 1.05f)
         attachFocusZoom(btnHeroPlay, 1.05f)
         attachFocusZoom(btnOpenFoldersModal, 1.05f)
+        heroArtCard.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        heroArtCard.clipToOutline = true
         attachFocusZoom(heroArtCard, 1.03f)
         attachFocusZoom(btnTvToggleTheme, 1.03f)
         attachFocusZoom(btnAutoGateway, 1.04f)
@@ -314,6 +316,8 @@ class MainActivity : AppCompatActivity() {
         btnTvOpenMenu.setColorFilter(textPrimary)
         btnTvCloseMenu.setBackgroundResource(chipBg)
         btnTvCloseMenu.setTextColor(textPrimary)
+        btnStopBgAudio.setBackgroundResource(chipBg)
+        btnStopBgAudio.setTextColor(textPrimary)
         tvStatusPill.setBackgroundResource(if (isLightTheme) R.drawable.tv_pill_bg_light else R.drawable.tv_pill_bg)
         tvStatusPill.setTextColor(Color.parseColor(if (isLightTheme) "#059669" else "#34D399"))
 
@@ -326,6 +330,8 @@ class MainActivity : AppCompatActivity() {
         btnOpenFoldersModal.setBackgroundResource(chipBg)
         btnOpenFoldersModal.setTextColor(textPrimary)
         heroArtCard.setBackgroundResource(if (isLightTheme) R.drawable.tv_media_card_bg_light else R.drawable.tv_media_card_bg)
+        heroArtCard.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        heroArtCard.clipToOutline = true
 
         panelConnection.setBackgroundResource(panelBg)
         tvConnectHeading.setTextColor(textSecondary)
@@ -400,6 +406,29 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        // Adapt hero preview box: 1:1 square for music covers, 16:9 widescreen for videos
+        val density = resources.displayMetrics.density
+        val squarePx = (196f * density).toInt()
+        val lp = heroArtCard.layoutParams as? LinearLayout.LayoutParams
+        if (lp != null) {
+            if (item.isAudio) {
+                if (lp.width != squarePx || lp.weight != 0f) {
+                    lp.width = squarePx
+                    lp.height = squarePx
+                    lp.weight = 0f
+                    heroArtCard.layoutParams = lp
+                }
+            } else {
+                if (lp.width != 0 || lp.weight != 0.85f) {
+                    lp.width = 0
+                    lp.height = squarePx
+                    lp.weight = 0.85f
+                    heroArtCard.layoutParams = lp
+                }
+            }
+        }
+        ivHeroArt.scaleType = ImageView.ScaleType.CENTER_CROP
+
         tvHeroEyebrow.text = item.folder
         tvHeroTitle.text = item.title
         val typeLabel = if (item.isAudio) "موزیک" else "ویدیو"
@@ -431,7 +460,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (conn.responseCode == 200) {
                         val bytes = conn.inputStream.use { it.readBytes() }
-                        val bmp = TvPlaylistAdapter.decodeSampledBitmap(bytes, 640, 360)
+                        val bmp = TvPlaylistAdapter.decodeSampledBitmap(bytes, 640, if (item.isAudio) 640 else 360)
                         if (bmp != null) {
                             adapter.putCachedBitmap(item.id, bmp)
                             runOnUiThread {

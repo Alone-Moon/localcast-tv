@@ -151,7 +151,8 @@ class StreamingServer(
         val pos = q["pos"]?.toLongOrNull() ?: 0L
         val dur = q["dur"]?.toLongOrNull() ?: 0L
         val playing = q["playing"] == "1"
-        RemoteCommandBus.updateStatus(title, pos, dur, playing)
+        val particles = q["particles"]?.let { it == "1" } ?: RemoteCommandBus.isStatusParticles()
+        RemoteCommandBus.updateStatus(title, pos, dur, playing, particles)
         val body = """{"ok":true}""".toByteArray(StandardCharsets.UTF_8)
         val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
         out.write(resp.toByteArray(StandardCharsets.US_ASCII))

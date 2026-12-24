@@ -948,6 +948,21 @@ class MainActivity : AppCompatActivity() {
         audioEqRow.addView(btnEq, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(5) })
         audioEqRow.addView(btnAudio, LinearLayout.LayoutParams(0, dp(36), 1f))
         mediaCard.addView(audioEqRow)
+
+        val particlesRow = makeRow(6)
+        var localParticlesOn = RemoteCommandBus.isStatusParticles()
+        val btnParticlesR = Button(this).apply {
+            text = if (localParticlesOn) "ذرات ریتمیک موزیک: روشن" else "ذرات ریتمیک موزیک: خاموش"
+            styleChip(this, if (localParticlesOn) accentFg else textMuted, 11.5f)
+            setOnClickListener {
+                localParticlesOn = !localParticlesOn
+                text = if (localParticlesOn) "ذرات ریتمیک موزیک: روشن" else "ذرات ریتمیک موزیک: خاموش"
+                setTextColor(if (localParticlesOn) accentFg else textMuted)
+                RemoteCommandBus.push("particles:toggle")
+            }
+        }
+        particlesRow.addView(btnParticlesR, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)))
+        mediaCard.addView(particlesRow)
         root.addView(mediaCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10)
         })
@@ -1119,17 +1134,26 @@ class MainActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)))
 
+        val dialogBg = Color.parseColor(if (isLightTheme) "#F6F6F7" else "#09090B")
         val scrollWrapper = android.widget.ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(Color.parseColor(if (isLightTheme) "#F6F6F7" else "#09090B"))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setBackgroundColor(Color.TRANSPARENT)
             addView(root)
         }
+
         val statusHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val statusTick = object : Runnable {
             override fun run() {
                 if (RemoteCommandBus.isStatusFresh()) {
                     val t = RemoteCommandBus.getStatusTitle()
                     if (t.isNotBlank()) tvLiveNow.text = t
+                    val pOn = RemoteCommandBus.isStatusParticles()
+                    if (pOn != localParticlesOn) {
+                        localParticlesOn = pOn
+                        btnParticlesR.text = if (pOn) "ذرات ریتمیک موزیک: روشن" else "ذرات ریتمیک موزیک: خاموش"
+                        btnParticlesR.setTextColor(if (pOn) accentFg else textMuted)
+                    }
                     val pos = RemoteCommandBus.getStatusPosMs()
                     val dur = RemoteCommandBus.getStatusDurMs()
                     if (dur > 0L && !userDraggingSeek) {
@@ -1143,13 +1167,50 @@ class MainActivity : AppCompatActivity() {
             }
         }
         statusHandler.post(statusTick)
-        val dlg = AlertDialog.Builder(this, dialogTheme())
-            .setTitle("کنترل از راه دور تلویزیون")
-            .setView(scrollWrapper)
-            .setPositiveButton("بستن", null)
-            .create()
+
+        val dlg = AlertDialog.Builder(this, dialogTheme()).create()
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+        }
+        val tvDlgTitle = TextView(this).apply {
+            text = "کنترل از راه دور تلویزیون"
+            textSize = 15.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(textPrimary)
+            gravity = Gravity.START
+        }
+        val btnCloseDlg = Button(this).apply {
+            text = "بستن"
+            styleChip(this, textPrimary, 11.5f)
+            setPadding(dp(14), 0, dp(14), 0)
+            setOnClickListener { dlg.dismiss() }
+        }
+        headerRow.addView(tvDlgTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        headerRow.addView(btnCloseDlg, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)))
+
+        val divider = View(this).apply {
+            setBackgroundColor(cardStroke)
+        }
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox(dialogBg, cardStroke, 20f, 1f)
+            clipToOutline = true
+            addView(headerRow)
+            addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+            addView(scrollWrapper, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        dlg.setView(shell)
         dlg.setOnDismissListener { statusHandler.removeCallbacks(statusTick) }
         dlg.show()
+        dlg.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(
+                (resources.displayMetrics.widthPixels * 0.94f).toInt(),
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
     }
 
     private fun rebuildFolderChips() {

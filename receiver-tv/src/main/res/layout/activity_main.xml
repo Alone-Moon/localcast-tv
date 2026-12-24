@@ -29,14 +29,15 @@
             android:layout_height="360dp"
             android:background="@drawable/tv_hero_fade_dark" />
 
-        <ScrollView
+        <androidx.core.widget.NestedScrollView
             android:id="@+id/rootTvScroll"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@android:color/transparent"
+            android:clipChildren="true"
+            android:clipToPadding="true"
             android:fillViewport="true"
-            android:clipChildren="false"
-            android:clipToPadding="false">
+            android:overScrollMode="never">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -223,9 +224,10 @@
                     android:layout_weight="0.85"
                     android:background="@drawable/tv_media_card_bg"
                     android:clickable="true"
-                    android:focusable="true"
-        android:clipChildren="false"
-        android:clipToPadding="false">
+                    android:clipChildren="true"
+                    android:clipToOutline="true"
+                    android:clipToPadding="true"
+                    android:focusable="true">
 
                     <ImageView
                         android:id="@+id/ivHeroArtPlaceholder"
@@ -309,18 +311,20 @@
                     android:textSize="12.5sp" />
             </LinearLayout>
 
-            <!-- Horizontal Media Rail -->
+            <!-- Vertical 4-Column Media Grid (contained inside NestedScrollView) -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvTvPlaylist"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="14dp"
+                android:clipChildren="true"
                 android:clipToPadding="false"
-                android:paddingVertical="6dp"
-                android:visibility="gone"
-        android:clipChildren="false" />
+                android:overScrollMode="never"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="12dp"
+                android:visibility="gone" />
         </LinearLayout>
-        </ScrollView>
+        </androidx.core.widget.NestedScrollView>
     </FrameLayout>
 
     <!-- Slide-out TV Settings Drawer (☰) -->

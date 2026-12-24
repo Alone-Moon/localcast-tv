@@ -69,6 +69,8 @@ class TvPlaylistAdapter(
         }
 
         holder.thumbBox.setBackgroundResource(if (item.isAudio) R.drawable.tv_thumb_audio else R.drawable.tv_thumb_video)
+        holder.thumbBox.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        holder.thumbBox.clipToOutline = true
         holder.ivThumbIcon.setImageResource(if (item.isAudio) R.drawable.ic_music_note else R.drawable.ic_video)
         holder.tvSubBadge.visibility = if (item.hasSubtitle && !item.isAudio) View.VISIBLE else View.GONE
         holder.tvTitle.text = item.title
