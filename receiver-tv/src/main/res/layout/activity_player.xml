@@ -22,6 +22,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#121216"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
         android:visibility="gone">
 
         <View
@@ -61,31 +63,46 @@
             android:paddingHorizontal="56dp">
 
             <FrameLayout
-                android:id="@+id/musicCoverCard"
-                android:layout_width="236dp"
-                android:layout_height="236dp"
-                android:background="@drawable/tv_media_card_bg"
-                android:clipChildren="true"
-                android:clipToOutline="true"
-                android:clipToPadding="true"
-                android:elevation="18dp">
+                android:layout_width="310dp"
+                android:layout_height="310dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
 
-                <ImageView
-                    android:id="@+id/ivMusicPlaceholder"
-                    android:layout_width="76dp"
-                    android:layout_height="76dp"
+                <View
+                    android:id="@+id/musicCoverGlow"
+                    android:layout_width="310dp"
+                    android:layout_height="310dp"
                     android:layout_gravity="center"
-                    android:alpha="0.55"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_music_note" />
+                    android:alpha="0.85" />
 
-                <ImageView
-                    android:id="@+id/ivMusicCoverArt"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:contentDescription="@null"
-                    android:scaleType="centerCrop"
-                    android:visibility="gone" />
+                <FrameLayout
+                    android:id="@+id/musicCoverCard"
+                    android:layout_width="236dp"
+                    android:layout_height="236dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/tv_media_card_bg"
+                    android:clipChildren="true"
+                    android:clipToOutline="true"
+                    android:clipToPadding="true"
+                    android:elevation="18dp">
+
+                    <ImageView
+                        android:id="@+id/ivMusicPlaceholder"
+                        android:layout_width="76dp"
+                        android:layout_height="76dp"
+                        android:layout_gravity="center"
+                        android:alpha="0.55"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_music_note" />
+
+                    <ImageView
+                        android:id="@+id/ivMusicCoverArt"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:scaleType="centerCrop"
+                        android:visibility="gone" />
+                </FrameLayout>
             </FrameLayout>
 
             <LinearLayout
@@ -107,17 +124,31 @@
                     android:textSize="36sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/tvMusicSubtitle"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:ellipsize="end"
-                    android:gravity="start"
-                    android:maxLines="1"
-                    android:text="LocalCast · در حال پخش موسیقی"
-                    android:textColor="#B8B8C2"
-                    android:textSize="17sp" />
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ir.localcast.tv.MiniEqualizerBarsView
+                        android:id="@+id/miniEqBars"
+                        android:layout_width="32dp"
+                        android:layout_height="15dp"
+                        android:layout_marginEnd="10dp" />
+
+                    <TextView
+                        android:id="@+id/tvMusicSubtitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:gravity="start"
+                        android:maxLines="1"
+                        android:text="LocalCast · در حال پخش موسیقی"
+                        android:textColor="#C4C4CE"
+                        android:textSize="17sp" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/tvMusicHint"
@@ -140,6 +171,23 @@
             android:orientation="vertical"
             android:paddingHorizontal="42dp"
             android:paddingBottom="28dp">
+
+            <TextView
+                android:id="@+id/tvMusicNextUp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end"
+                android:layout_marginBottom="10dp"
+                android:alpha="0"
+                android:background="#33000000"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="4dp"
+                android:text=""
+                android:textColor="#E4E4E7"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
             <ProgressBar
                 android:id="@+id/pbMusicProgress"

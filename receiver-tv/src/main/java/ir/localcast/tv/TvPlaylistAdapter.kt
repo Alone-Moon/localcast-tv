@@ -73,7 +73,7 @@ class TvPlaylistAdapter(
         holder.thumbBox.clipToOutline = true
         holder.ivThumbIcon.setImageResource(if (item.isAudio) R.drawable.ic_music_note else R.drawable.ic_video)
         holder.tvSubBadge.visibility = if (item.hasSubtitle && !item.isAudio) View.VISIBLE else View.GONE
-        holder.tvTitle.text = item.title
+        holder.tvTitle.text = formatDisplayTitle(item.title)
         val type = if (item.isAudio) "موزیک" else "ویدیو"
         holder.tvMeta.text = "${formatSize(item.sizeBytes)} · $type"
 
@@ -104,6 +104,7 @@ class TvPlaylistAdapter(
         if (cached != null && !cached.isRecycled) {
             holder.ivTvThumb.setImageBitmap(cached)
             holder.ivTvThumb.visibility = View.VISIBLE
+            if (item.isAudio) applyMusicThumbTint(holder.thumbBox, cached)
         } else if (!executor.isShutdown) {
             val appCtx = holder.itemView.context.applicationContext
             val urlStr = if (serverAddress.isNotBlank()) "http://$serverAddress/thumb?id=${item.id}" else ""
@@ -116,6 +117,7 @@ class TvPlaylistAdapter(
                         if (holder.ivTvThumb.tag == item.id) {
                             holder.ivTvThumb.setImageBitmap(bmp)
                             holder.ivTvThumb.visibility = View.VISIBLE
+                            if (item.isAudio) applyMusicThumbTint(holder.thumbBox, bmp)
                         }
                     }
                 }
@@ -186,7 +188,61 @@ class TvPlaylistAdapter(
         memCache.evictAll()
     }
 
+    private fun applyMusicThumbTint(box: FrameLayout, bmp: Bitmap) {
+        val avg = extractAmbientColor(bmp)
+        val tint = if (isLightTheme) {
+            Color.rgb(
+                ((Color.red(avg) * 0.25f) + 232f * 0.75f).toInt().coerceIn(0, 255),
+                ((Color.green(avg) * 0.25f) + 232f * 0.75f).toInt().coerceIn(0, 255),
+                ((Color.blue(avg) * 0.25f) + 236f * 0.75f).toInt().coerceIn(0, 255)
+            )
+        } else {
+            Color.rgb(
+                (Color.red(avg) * 0.34f + 14f).toInt().coerceIn(0, 255),
+                (Color.green(avg) * 0.34f + 14f).toInt().coerceIn(0, 255),
+                (Color.blue(avg) * 0.34f + 18f).toInt().coerceIn(0, 255)
+            )
+        }
+        val gd = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 12f * box.resources.displayMetrics.density
+            setColor(tint)
+        }
+        box.background = gd
+    }
+
     companion object {
+        fun formatDisplayTitle(raw: String): String {
+            var t = raw.trim()
+            t = t.replace(Regex("\\.(mp3|m4a|flac|wav|ogg|aac|mkv|mp4|avi|mov|webm)$", RegexOption.IGNORE_CASE), "")
+            if (Regex("^(audio|video)[-_]+", RegexOption.IGNORE_CASE).containsMatchIn(t)) {
+                t = t.replaceFirst(Regex("^(audio|video)[-_]+", RegexOption.IGNORE_CASE), "")
+            }
+            if (!t.contains(' ') && (t.contains('-') || t.contains('_'))) {
+                t = t.replace(Regex("[-_]+"), " ").trim()
+                t = t.split(Regex("\\s+")).joinToString(" ") { w ->
+                    if (w.isNotEmpty() && w[0] in 'a'..'z') w.replaceFirstChar { it.uppercaseChar() } else w
+                }
+            }
+            return t.ifBlank { raw }
+        }
+
+        fun extractAmbientColor(bmp: Bitmap): Int {
+            return try {
+                val tiny = Bitmap.createScaledBitmap(bmp, 12, 12, true)
+                var r = 0L; var g = 0L; var b = 0L; var c = 0L
+                for (y in 0 until tiny.height) {
+                    for (x in 0 until tiny.width) {
+                        val px = tiny.getPixel(x, y)
+                        r += Color.red(px); g += Color.green(px); b += Color.blue(px); c++
+                    }
+                }
+                if (tiny !== bmp) try { tiny.recycle() } catch (_: Exception) {}
+                if (c > 0L) Color.rgb((r / c).toInt(), (g / c).toInt(), (b / c).toInt()) else Color.parseColor("#1C1C21")
+            } catch (_: Exception) {
+                Color.parseColor("#1C1C21")
+            }
+        }
         fun decodeSampledBitmap(bytes: ByteArray, reqWidth: Int = 854, reqHeight: Int = 480): Bitmap? {
             return try {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

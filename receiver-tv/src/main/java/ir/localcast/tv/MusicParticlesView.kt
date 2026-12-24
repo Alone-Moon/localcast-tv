@@ -61,8 +61,8 @@ class MusicParticlesView @JvmOverloads constructor(
             p.y = rng.nextFloat() * safeH
             p.vx = (rng.nextFloat() - 0.5f) * 16f
             p.vy = -8f - rng.nextFloat() * 18f
-            p.radius = 1.6f + rng.nextFloat() * 3.0f
-            p.alpha = 55 + rng.nextInt(125)
+            p.radius = 0.85f + rng.nextFloat() * 1.15f
+            p.alpha = 185 + rng.nextInt(70)
             p.phase = rng.nextFloat() * 6.283f
         }
     }
@@ -194,10 +194,10 @@ class MusicParticlesView @JvmOverloads constructor(
             if (p.y < -12f) p.y = h + 12f
             if (p.y > h + 12f) p.y = -12f
 
-            val twinkle = 0.65f + 0.35f * sin(ambientClock * 2.6f + p.phase)
-            val a = (p.alpha * twinkle * (0.75f + energy * 0.45f)).toInt().coerceIn(24, 225)
+            val twinkle = 0.82f + 0.18f * sin(ambientClock * 2.4f + p.phase)
+            val a = (p.alpha * twinkle).toInt().coerceIn(155, 255)
             paint.color = Color.argb(a, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-            canvas.drawCircle(p.x, p.y, p.radius * (0.88f + energy * 0.28f), paint)
+            canvas.drawCircle(p.x, p.y, p.radius * (0.92f + energy * 0.16f), paint)
         }
 
         postInvalidateDelayed(33L) // ~30 fps cap keeps low-RAM TV smooth and cool

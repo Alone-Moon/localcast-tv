@@ -86,7 +86,11 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var musicBgGradient: View
     private lateinit var musicParticlesView: MusicParticlesView
     private lateinit var btnToggleParticles: Button
+    private lateinit var musicCoverGlow: View
     private lateinit var musicCoverCard: FrameLayout
+    private lateinit var miniEqBars: MiniEqualizerBarsView
+    private lateinit var tvMusicHint: TextView
+    private lateinit var tvMusicNextUp: TextView
     private lateinit var ivMusicPlaceholder: ImageView
     private lateinit var ivMusicCoverArt: ImageView
     private lateinit var tvMusicTitle: TextView
@@ -181,6 +185,12 @@ class PlayerActivity : AppCompatActivity() {
             tvCenterHud.alpha = 1f
         }.start()
     }
+    private val musicChromeHideRunnable = Runnable {
+        if (currentIsAudio && !btnToggleParticles.hasFocus()) {
+            btnToggleParticles.animate().alpha(0f).setDuration(350).start()
+            tvMusicHint.animate().alpha(0f).setDuration(350).start()
+        }
+    }
     private val musicProgressRunnable = object : Runnable {
         override fun run() {
             if (!currentIsAudio || isFinishing || isDestroyed) return
@@ -199,6 +209,8 @@ class PlayerActivity : AppCompatActivity() {
                     tvMusicRemaining.text = "-0:00"
                 }
                 musicParticlesView.setPlaying(p.isPlaying)
+                miniEqBars.setPlaying(p.isPlaying)
+                updateMusicNextUpPreview(dur, pos)
             }
             handler.postDelayed(this, 500L)
         }
@@ -233,7 +245,11 @@ class PlayerActivity : AppCompatActivity() {
         musicBgGradient = findViewById(R.id.musicBgGradient)
         musicParticlesView = findViewById(R.id.musicParticlesView)
         btnToggleParticles = findViewById(R.id.btnToggleParticles)
+        musicCoverGlow = findViewById(R.id.musicCoverGlow)
         musicCoverCard = findViewById(R.id.musicCoverCard)
+        miniEqBars = findViewById(R.id.miniEqBars)
+        tvMusicHint = findViewById(R.id.tvMusicHint)
+        tvMusicNextUp = findViewById(R.id.tvMusicNextUp)
         ivMusicPlaceholder = findViewById(R.id.ivMusicPlaceholder)
         ivMusicCoverArt = findViewById(R.id.ivMusicCoverArt)
         tvMusicTitle = findViewById(R.id.tvMusicTitle)
@@ -297,6 +313,8 @@ class PlayerActivity : AppCompatActivity() {
                 musicParticlesView.setPlaying(player?.isPlaying == true)
             }
             showHud(if (musicParticlesEnabled) "ذرات ریتمیک روشن شد" else "ذرات ریتمیک خاموش شد")
+            btnToggleParticles.clearFocus()
+            layoutMusicMode.requestFocus()
         }
         applyMusicAmbientColors(Color.parseColor("#7F1D1D"), Color.parseColor("#F43F5E"))
 
@@ -650,6 +668,8 @@ class PlayerActivity : AppCompatActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (currentIsAudio) {
                     musicParticlesView.setPlaying(isPlaying)
+                    miniEqBars.setPlaying(isPlaying)
+                    animateMusicCoverState(isPlaying)
                 }
             }
 
@@ -665,7 +685,7 @@ class PlayerActivity : AppCompatActivity() {
         ensurePlayerCreated()
 
         if (currentIsAudio) {
-            val parts = currentTitle.split(" - ", " — ", limit = 2)
+            val parts = TvPlaylistAdapter.formatDisplayTitle(currentTitle).split(" - ", " — ", limit = 2)
             var audioPos = 0
             var audioTotal = 0
             for (i in queueIds.indices) {
@@ -679,7 +699,7 @@ class PlayerActivity : AppCompatActivity() {
                 tvMusicTitle.text = parts[1].trim()
                 tvMusicSubtitle.text = "${parts[0].trim()}$trackBadge"
             } else {
-                tvMusicTitle.text = currentTitle
+                tvMusicTitle.text = TvPlaylistAdapter.formatDisplayTitle(currentTitle)
                 tvMusicSubtitle.text = "LocalCast · در حال پخش موسیقی$trackBadge"
             }
             pbMusicProgress.progress = 0
@@ -689,9 +709,16 @@ class PlayerActivity : AppCompatActivity() {
             playerView.setShutterBackgroundColor(Color.TRANSPARENT)
             layoutMusicMode.visibility = View.VISIBLE
             layoutMusicMode.bringToFront()
+            btnToggleParticles.clearFocus()
+            layoutMusicMode.requestFocus()
             tvCenterHud.bringToFront()
             tvOverlayStatus.bringToFront()
             panelNextEpisode.bringToFront()
+            tvMusicNextUp.visibility = View.GONE
+            tvMusicNextUp.alpha = 0f
+            revealMusicChrome()
+            animateMusicCoverState(true)
+            miniEqBars.setPlaying(true)
             musicParticlesView.setEffectEnabled(musicParticlesEnabled)
             musicParticlesView.setPlaying(true)
             if (musicParticlesEnabled) {
@@ -1053,6 +1080,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (currentIsAudio) revealMusicChrome()
             if (panelNextEpisode.visibility == View.VISIBLE && event.keyCode == KeyEvent.KEYCODE_BACK) {
                 handler.removeCallbacks(countdownRunnable)
                 panelNextEpisode.visibility = View.GONE
@@ -1094,6 +1122,11 @@ class PlayerActivity : AppCompatActivity() {
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (currentIsAudio && btnToggleParticles.hasFocus()) {
+                            btnToggleParticles.clearFocus()
+                            layoutMusicMode.requestFocus()
+                            return true
+                        }
                         if (!playerView.isControllerFullyVisible) {
                             cycleEqualizerPreset()
                             return true
@@ -1148,6 +1181,47 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun animateMusicCoverState(isPlaying: Boolean) {
+        val targetScale = if (isPlaying) 1.0f else 0.91f
+        val targetAlpha = if (isPlaying) 1.0f else 0.72f
+        val glowAlpha = if (isPlaying) 0.90f else 0.35f
+        musicCoverCard.animate().scaleX(targetScale).scaleY(targetScale).alpha(targetAlpha).setDuration(260).start()
+        musicCoverGlow.animate().alpha(glowAlpha).setDuration(260).start()
+    }
+
+    private fun revealMusicChrome() {
+        handler.removeCallbacks(musicChromeHideRunnable)
+        btnToggleParticles.animate().alpha(1f).setDuration(180).start()
+        tvMusicHint.animate().alpha(1f).setDuration(180).start()
+        handler.postDelayed(musicChromeHideRunnable, 5000L)
+    }
+
+    private fun updateMusicNextUpPreview(durMs: Long, posMs: Long) {
+        if (durMs <= 0L || (durMs - posMs) > 20_000L) {
+            if (tvMusicNextUp.visibility == View.VISIBLE) {
+                tvMusicNextUp.animate().alpha(0f).setDuration(250).withEndAction {
+                    tvMusicNextUp.visibility = View.GONE
+                }.start()
+            }
+            return
+        }
+        var nextTitle: String? = null
+        for (i in (currentIndex + 1) until queueIds.size) {
+            if (i < queueIsAudio.size && queueIsAudio[i]) {
+                nextTitle = queueTitles.getOrElse(i) { null }
+                break
+            }
+        }
+        if (nextTitle.isNullOrBlank()) return
+        val formatted = TvPlaylistAdapter.formatDisplayTitle(nextTitle)
+        tvMusicNextUp.text = "بعدی: $formatted"
+        if (tvMusicNextUp.visibility != View.VISIBLE) {
+            tvMusicNextUp.alpha = 0f
+            tvMusicNextUp.visibility = View.VISIBLE
+            tvMusicNextUp.animate().alpha(1f).setDuration(300).start()
+        }
+    }
+
     private fun formatTimeShort(ms: Long): String {
         val totalSec = (ms / 1000L).coerceAtLeast(0L)
         val m = totalSec / 60L
@@ -1160,22 +1234,56 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyMusicAmbientColors(dominantColor: Int, accentColor: Int) {
+        val boostHsv = FloatArray(3)
+        Color.colorToHSV(dominantColor, boostHsv)
+        boostHsv[1] = (boostHsv[1] * 1.28f).coerceIn(0f, 1f)
+        boostHsv[2] = boostHsv[2].coerceAtLeast(0.76f)
+        val vivid = Color.HSVToColor(boostHsv)
+
         val darkCorner = Color.rgb(
-            (Color.red(dominantColor) * 0.62f).toInt().coerceIn(0, 255),
-            (Color.green(dominantColor) * 0.62f).toInt().coerceIn(0, 255),
-            (Color.blue(dominantColor) * 0.62f).toInt().coerceIn(0, 255)
+            (Color.red(vivid) * 0.90f).toInt().coerceIn(0, 255),
+            (Color.green(vivid) * 0.90f).toInt().coerceIn(0, 255),
+            (Color.blue(vivid) * 0.90f).toInt().coerceIn(0, 255)
         )
         val midTone = Color.rgb(
-            (Color.red(dominantColor) * 0.28f + 18f).toInt().coerceIn(0, 255),
-            (Color.green(dominantColor) * 0.28f + 18f).toInt().coerceIn(0, 255),
-            (Color.blue(dominantColor) * 0.28f + 22f).toInt().coerceIn(0, 255)
+            (Color.red(vivid) * 0.50f + 14f).toInt().coerceIn(0, 255),
+            (Color.green(vivid) * 0.50f + 14f).toInt().coerceIn(0, 255),
+            (Color.blue(vivid) * 0.50f + 18f).toInt().coerceIn(0, 255)
         )
-        val deepCharcoal = Color.parseColor("#18181D")
+        val deepCharcoal = Color.parseColor("#1F1F26")
         val grad = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(darkCorner, midTone, deepCharcoal)
         )
         musicBgGradient.background = grad
+        val d = resources.displayMetrics.density
+        val glowStart = Color.argb(155, Color.red(vivid), Color.green(vivid), Color.blue(vivid))
+        val glowEnd = Color.argb(0, Color.red(vivid), Color.green(vivid), Color.blue(vivid))
+        val glowDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = 155f * d
+            colors = intArrayOf(glowStart, glowEnd)
+        }
+        musicCoverGlow.background = glowDrawable
+        val rimStrokeColor = Color.argb(215, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+        val coverFrameDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 14f * d
+            setColor(Color.parseColor("#141418"))
+            setStroke((1.8f * d).toInt().coerceAtLeast(2), rimStrokeColor)
+        }
+        musicCoverCard.background = coverFrameDrawable
+        musicCoverCard.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        musicCoverCard.clipToOutline = true
+        val rimOverlay = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 14f * d
+            setColor(Color.TRANSPARENT)
+            setStroke((1.8f * d).toInt().coerceAtLeast(2), rimStrokeColor)
+        }
+        musicCoverCard.foreground = rimOverlay
+        miniEqBars.setBarColor(accentColor)
         pbMusicProgress.progressTintList = ColorStateList.valueOf(accentColor)
         musicParticlesView.setAccentColor(accentColor)
     }
@@ -1211,7 +1319,8 @@ class PlayerActivity : AppCompatActivity() {
         }
         // Brighten accent slightly if too dark
         Color.colorToHSV(bestAccent, hsv)
-        if (hsv[2] < 0.72f) hsv[2] = 0.85f
+        hsv[1] = (hsv[1] * 1.18f).coerceIn(0f, 1f)
+        if (hsv[2] < 0.84f) hsv[2] = 0.95f
         val finalAccent = if (bestScore > 0f) Color.HSVToColor(hsv) else Color.parseColor("#E4E4E7")
         val finalDom = if (bestScore > 0f) bestAccent else avg
         return Pair(finalDom, finalAccent)
@@ -1312,7 +1421,9 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         handler.removeCallbacks(musicProgressRunnable)
+        handler.removeCallbacks(musicChromeHideRunnable)
         musicParticlesView.setPlaying(false)
+        miniEqBars.setPlaying(false)
         musicParticlesView.releaseVisualizer()
         saveCurrentPosition()
         super.onPause()
@@ -1336,6 +1447,7 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(hideHudRunnable)
         handler.removeCallbacks(countdownRunnable)
         handler.removeCallbacks(musicProgressRunnable)
+        handler.removeCallbacks(musicChromeHideRunnable)
         handler.removeCallbacks(sleepStopRunnable)
         musicParticlesView.releaseVisualizer()
         saveCurrentPosition()

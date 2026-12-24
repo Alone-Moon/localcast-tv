@@ -15,20 +15,6 @@
         android:clipChildren="false"
         android:clipToPadding="false">
 
-        <ImageView
-            android:id="@+id/ivHeroBackdrop"
-            android:layout_width="match_parent"
-            android:layout_height="360dp"
-            android:alpha="0"
-            android:contentDescription="@null"
-            android:scaleType="centerCrop" />
-
-        <View
-            android:id="@+id/viewBackdropScrim"
-            android:layout_width="match_parent"
-            android:layout_height="360dp"
-            android:background="@drawable/tv_hero_fade_dark" />
-
         <androidx.core.widget.NestedScrollView
             android:id="@+id/rootTvScroll"
             android:layout_width="match_parent"
@@ -42,11 +28,37 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingHorizontal="34dp"
-            android:paddingVertical="18dp"
-        android:clipChildren="false"
-        android:clipToPadding="false">
+            android:orientation="vertical">
+
+            <!-- Hero Area Only (backdrop scrolls cleanly with hero and NEVER leaks behind cards) -->
+            <FrameLayout
+                android:id="@+id/heroSectionRoot"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <ImageView
+                    android:id="@+id/ivHeroBackdrop"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:alpha="0"
+                    android:contentDescription="@null"
+                    android:scaleType="centerCrop" />
+
+                <View
+                    android:id="@+id/viewBackdropScrim"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/tv_hero_fade_dark" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="34dp"
+                    android:paddingTop="18dp"
+                    android:paddingBottom="18dp">
 
             <!-- Clean Minimal Top Bar (Zero Cramped Folder Tabs) -->
             <LinearLayout
@@ -166,9 +178,12 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
                         android:ellipsize="end"
+                        android:gravity="start"
                         android:maxLines="2"
                         android:text="منتظر اتصال به سرور گوشی…"
+                        android:textAlignment="viewStart"
                         android:textColor="@color/tv_text_primary"
+                        android:textDirection="anyRtl"
                         android:textSize="28sp"
                         android:textStyle="bold" />
 
@@ -177,6 +192,9 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:textDirection="anyRtl"
                         android:text="گوشی را با هات‌اسپات (وای‌فای) به تلویزیون متصل کنید و دکمه «شروع سرور» را بزنید."
                         android:textColor="@color/tv_text_secondary"
                         android:textSize="13sp" />
@@ -247,6 +265,20 @@
                         android:visibility="gone" />
                 </FrameLayout>
             </LinearLayout>
+
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Solid Opaque Playlist Section (pure #09090B dark / #F6F6F7 light behind all cards) -->
+            <LinearLayout
+                android:id="@+id/playlistSectionRoot"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#09090B"
+                android:orientation="vertical"
+                android:paddingHorizontal="34dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="24dp">
 
             <!-- Playlist Section Header -->
             <LinearLayout
@@ -323,6 +355,7 @@
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="12dp"
                 android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
         </androidx.core.widget.NestedScrollView>
     </FrameLayout>

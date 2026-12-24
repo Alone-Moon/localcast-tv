@@ -90,6 +90,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cardWaiting: LinearLayout
     private lateinit var tvWaitingTitle: TextView
     private lateinit var tvWaitingSub: TextView
+    private lateinit var playlistSectionRoot: LinearLayout
     private lateinit var rvTvPlaylist: RecyclerView
 
     private lateinit var cacheButtons: Map<Int, Button>
@@ -284,6 +285,7 @@ class MainActivity : AppCompatActivity() {
         cardWaiting = findViewById(R.id.cardWaiting)
         tvWaitingTitle = findViewById(R.id.tvWaitingTitle)
         tvWaitingSub = findViewById(R.id.tvWaitingSub)
+        playlistSectionRoot = findViewById(R.id.playlistSectionRoot)
         rvTvPlaylist = findViewById(R.id.rvTvPlaylist)
 
         cacheButtons = mapOf(
@@ -306,8 +308,9 @@ class MainActivity : AppCompatActivity() {
         tvDrawerLayout.setBackgroundResource(if (isLightTheme) R.drawable.tv_bg_gradient_light else R.drawable.tv_bg_gradient)
         tvMainFrame.setBackgroundResource(if (isLightTheme) R.drawable.tv_bg_gradient_light else R.drawable.tv_bg_gradient)
         viewBackdropScrim.setBackgroundResource(if (isLightTheme) R.drawable.tv_hero_fade_light else R.drawable.tv_hero_fade_dark)
+        playlistSectionRoot.setBackgroundColor(Color.parseColor(if (isLightTheme) "#F6F6F7" else "#09090B"))
         if (ivHeroBackdrop.drawable != null) {
-            ivHeroBackdrop.alpha = if (isLightTheme) 0.30f else 0.50f
+            ivHeroBackdrop.alpha = if (isLightTheme) 0.16f else 0.26f
         }
         tvDrawerContainer.setBackgroundColor(Color.parseColor(if (isLightTheme) "#FFFFFF" else "#141418"))
         tvBrandTitle.setTextColor(textPrimary)
@@ -430,7 +433,7 @@ class MainActivity : AppCompatActivity() {
         ivHeroArt.scaleType = ImageView.ScaleType.CENTER_CROP
 
         tvHeroEyebrow.text = item.folder
-        tvHeroTitle.text = item.title
+        tvHeroTitle.text = TvPlaylistAdapter.formatDisplayTitle(item.title)
         val typeLabel = if (item.isAudio) "موزیک" else "ویدیو"
         val subLabel = if (!item.isAudio && item.hasSubtitle) " · زیرنویس فعال" else ""
         tvHeroMeta.text = "${formatSize(item.sizeBytes)} · $typeLabel$subLabel"
@@ -442,9 +445,7 @@ class MainActivity : AppCompatActivity() {
             ivHeroArt.setImageBitmap(cached)
             ivHeroArt.visibility = View.VISIBLE
             ivHeroArtPlaceholder.visibility = View.GONE
-            val targetAlpha = if (isLightTheme) 0.30f else 0.50f
-            ivHeroBackdrop.setImageBitmap(cached)
-            ivHeroBackdrop.animate().alpha(targetAlpha).setDuration(280).start()
+            applyHeroBackdrop(item.isAudio, cached)
             return
         }
         val thumbUrl = "http://${currentServerAddress}/thumb?id=${item.id}"
@@ -468,9 +469,7 @@ class MainActivity : AppCompatActivity() {
                                     ivHeroArt.setImageBitmap(bmp)
                                     ivHeroArt.visibility = View.VISIBLE
                                     ivHeroArtPlaceholder.visibility = View.GONE
-                                    val targetAlpha = if (isLightTheme) 0.30f else 0.50f
-                                    ivHeroBackdrop.setImageBitmap(bmp)
-                                    ivHeroBackdrop.animate().alpha(targetAlpha).setDuration(280).start()
+                                    applyHeroBackdrop(item.isAudio, bmp)
                                 }
                             }
                         }
@@ -480,6 +479,37 @@ class MainActivity : AppCompatActivity() {
                     try { conn?.disconnect() } catch (_: Exception) {}
                 }
             }
+        }
+    }
+
+    private fun applyHeroBackdrop(isAudio: Boolean, bmp: android.graphics.Bitmap) {
+        if (isAudio) {
+            val avg = TvPlaylistAdapter.extractAmbientColor(bmp)
+            val topColor = if (isLightTheme) {
+                Color.rgb(
+                    ((Color.red(avg) * 0.28f) + 245f * 0.72f).toInt().coerceIn(0, 255),
+                    ((Color.green(avg) * 0.28f) + 245f * 0.72f).toInt().coerceIn(0, 255),
+                    ((Color.blue(avg) * 0.28f) + 247f * 0.72f).toInt().coerceIn(0, 255)
+                )
+            } else {
+                Color.rgb(
+                    (Color.red(avg) * 0.42f + 10f).toInt().coerceIn(0, 255),
+                    (Color.green(avg) * 0.42f + 10f).toInt().coerceIn(0, 255),
+                    (Color.blue(avg) * 0.42f + 14f).toInt().coerceIn(0, 255)
+                )
+            }
+            val endColor = Color.parseColor(if (isLightTheme) "#F5F5F7" else "#09090B")
+            ivHeroBackdrop.setImageDrawable(null)
+            ivHeroBackdrop.background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(topColor, endColor)
+            )
+            ivHeroBackdrop.animate().alpha(1f).setDuration(260).start()
+        } else {
+            val targetAlpha = if (isLightTheme) 0.16f else 0.26f
+            ivHeroBackdrop.background = null
+            ivHeroBackdrop.setImageBitmap(bmp)
+            ivHeroBackdrop.animate().alpha(targetAlpha).setDuration(280).start()
         }
     }
 
