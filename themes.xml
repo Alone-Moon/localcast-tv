@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.LocalCastSender" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_phone_gradient</item>
+        <item name="colorPrimary">@color/cta_dark_bg</item>
+        <item name="colorPrimaryVariant">@color/bg_surface</item>
+        <item name="colorSecondary">@color/accent_green</item>
+        <item name="colorOnPrimary">@color/cta_dark_fg</item>
+        <item name="android:statusBarColor">@color/bg_obsidian</item>
+        <item name="android:navigationBarColor">@color/bg_obsidian</item>
+    </style>
+</resources>
