@@ -452,6 +452,28 @@ class MainActivity : AppCompatActivity() {
         androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert
     }
 
+    private fun styleFolderDialog(dlg: AlertDialog, isDestructive: Boolean = false) {
+        val d = resources.displayMetrics.density
+        val bg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 18f * d
+            setColor(Color.parseColor(if (isLightTheme) "#FFFFFF" else "#16161B"))
+            setStroke((1f * d).toInt().coerceAtLeast(1), Color.parseColor(if (isLightTheme) "#E4E4E7" else "#2A2A32"))
+        }
+        dlg.window?.setBackgroundDrawable(bg)
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            setTextColor(Color.parseColor(when {
+                isDestructive -> if (isLightTheme) "#DC2626" else "#F87171"
+                isLightTheme -> "#111113"
+                else -> "#F4F4F5"
+            }))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(
+            Color.parseColor(if (isLightTheme) "#64646D" else "#A1A1AA")
+        )
+    }
+
     private fun showItemMoreDialog(entry: MediaEntry) {
         val options = mutableListOf<String>()
         options.add("انتقال به پوشه")
@@ -582,10 +604,13 @@ class MainActivity : AppCompatActivity() {
         val input = EditText(this).apply {
             hint = "نام پوشه جدید…"
             setTextColor(Color.parseColor(if (isLightTheme) "#111113" else "#F4F4F5"))
-            setHintTextColor(Color.parseColor(if (isLightTheme) "#8A8A95" else "#64646D"))
+            setHintTextColor(Color.parseColor(if (isLightTheme) "#8A8A95" else "#71717A"))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(if (isLightTheme) "#D4D4D8" else "#52525B")
+            )
             setPadding(40, 28, 40, 28)
         }
-        AlertDialog.Builder(this, dialogTheme())
+        val dlg = AlertDialog.Builder(this, dialogTheme())
             .setTitle("ساخت پوشه جدید")
             .setView(input)
             .setPositiveButton("افزودن") { _, _ ->
@@ -600,7 +625,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("انصراف", null)
-            .show()
+            .create()
+        dlg.show()
+        styleFolderDialog(dlg)
     }
 
     private fun showRenameFolderDialog(oldName: String) {
@@ -608,9 +635,12 @@ class MainActivity : AppCompatActivity() {
             setText(oldName)
             setSelection(oldName.length)
             setTextColor(Color.parseColor(if (isLightTheme) "#111113" else "#F4F4F5"))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(if (isLightTheme) "#D4D4D8" else "#52525B")
+            )
             setPadding(40, 28, 40, 28)
         }
-        AlertDialog.Builder(this, dialogTheme())
+        val dlg = AlertDialog.Builder(this, dialogTheme())
             .setTitle("تغییر نام پوشه")
             .setView(input)
             .setPositiveButton("ذخیره") { _, _ ->
@@ -634,11 +664,13 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "نام پوشه ویرایش شد", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("انصراف", null)
-            .show()
+            .create()
+        dlg.show()
+        styleFolderDialog(dlg)
     }
 
     private fun confirmDeleteFolder(name: String) {
-        AlertDialog.Builder(this, dialogTheme())
+        val dlg = AlertDialog.Builder(this, dialogTheme())
             .setTitle("حذف پوشه «$name»؟")
             .setMessage("تمام فایل‌های داخل این پوشه به پوشه «$DEFAULT_FOLDER» منتقل می‌شوند.")
             .setPositiveButton("حذف") { _, _ ->
@@ -655,7 +687,9 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "پوشه حذف شد", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("انصراف", null)
-            .show()
+            .create()
+        dlg.show()
+        styleFolderDialog(dlg, isDestructive = true)
     }
 
     private fun showMoveToFolderDialog(entry: MediaEntry) {
