@@ -943,14 +943,15 @@ class MainActivity : AppCompatActivity() {
                 RemoteCommandBus.push("speed:cycle")
             }
         }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(5) })
-        toolsRow.addView(Button(this).apply {
+        val btnAspect = Button(this).apply {
             text = "کادر: ${aspectLabels[aspI]}"; styleChip(this, textPrimary, 10.5f)
             setOnClickListener {
                 aspI = (aspI + 1) % aspectLabels.size
                 text = "کادر: ${aspectLabels[aspI]}"
                 RemoteCommandBus.push("aspect:cycle")
             }
-        }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(5) })
+        }
+        toolsRow.addView(btnAspect, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(5) })
         toolsRow.addView(Button(this).apply {
             text = sleepLabels[slpI]; styleChip(this, textPrimary, 10.5f)
             setOnClickListener {
@@ -972,11 +973,33 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val btnAudio = Button(this).apply {
-            text = "تغییر ترک صدا"
+            text = "انتخاب ترک صدا"
             styleChip(this)
             setOnClickListener {
-                RemoteCommandBus.push("audio:cycle")
-                Toast.makeText(this@MainActivity, "درخواست تغییر صدا ارسال شد", Toast.LENGTH_SHORT).show()
+                try {
+                    val arr = org.json.JSONArray(RemoteCommandBus.getStatusAudioTracks())
+                    if (arr.length() == 0) {
+                        Toast.makeText(this@MainActivity, "لیست ترک‌های صدا هنوز دریافت نشده", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val labels = Array(arr.length()) { idx -> arr.getJSONObject(idx).optString("l", "ترک ${idx + 1}") }
+                    val ids = IntArray(arr.length()) { idx -> arr.getJSONObject(idx).optInt("i", idx) }
+                    var checked = -1
+                    for (idx in 0 until arr.length()) {
+                        if (arr.getJSONObject(idx).optBoolean("s", false)) { checked = idx; break }
+                    }
+                    AlertDialog.Builder(this@MainActivity, dialogTheme())
+                        .setTitle("انتخاب ترک صدا")
+                        .setSingleChoiceItems(labels, checked) { d, which ->
+                            RemoteCommandBus.push("audio:select:${ids[which]}")
+                            Toast.makeText(this@MainActivity, "ترک صدا: ${labels[which]}", Toast.LENGTH_SHORT).show()
+                            d.dismiss()
+                        }
+                        .setNegativeButton("بستن", null)
+                        .show()
+                } catch (_: Exception) {
+                    RemoteCommandBus.push("audio:cycle")
+                }
             }
         }
         audioEqRow.addView(btnEq, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(5) })
@@ -1019,11 +1042,38 @@ class MainActivity : AppCompatActivity() {
 
         val subTrackRow = makeRow(0)
         subTrackRow.addView(Button(this).apply {
-            text = "تغییر ترک زیرنویس"
+            text = "انتخاب ترک زیرنویس"
             styleChip(this, accentFg, 11.5f)
             setOnClickListener {
-                RemoteCommandBus.push("sub:cycle")
-                Toast.makeText(this@MainActivity, "درخواست تغییر ترک زیرنویس ارسال شد", Toast.LENGTH_SHORT).show()
+                try {
+                    val arr = org.json.JSONArray(RemoteCommandBus.getStatusSubTracks())
+                    if (arr.length() == 0) {
+                        Toast.makeText(this@MainActivity, "لیست زیرنویس‌ها هنوز دریافت نشده", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val labels = Array(arr.length() + 1) { idx ->
+                        if (idx == 0) "خاموش (بدون زیرنویس)"
+                        else arr.getJSONObject(idx - 1).optString("l", "زیرنویس $idx")
+                    }
+                    val ids = IntArray(arr.length() + 1) { idx ->
+                        if (idx == 0) -2 else arr.getJSONObject(idx - 1).optInt("i", idx - 1)
+                    }
+                    var checked = 0
+                    for (idx in 0 until arr.length()) {
+                        if (arr.getJSONObject(idx).optBoolean("s", false)) { checked = idx + 1; break }
+                    }
+                    AlertDialog.Builder(this@MainActivity, dialogTheme())
+                        .setTitle("انتخاب ترک زیرنویس")
+                        .setSingleChoiceItems(labels, checked) { d, which ->
+                            RemoteCommandBus.push("sub:select:${ids[which]}")
+                            Toast.makeText(this@MainActivity, "زیرنویس: ${labels[which]}", Toast.LENGTH_SHORT).show()
+                            d.dismiss()
+                        }
+                        .setNegativeButton("بستن", null)
+                        .show()
+                } catch (_: Exception) {
+                    RemoteCommandBus.push("sub:cycle")
+                }
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)))
         subCard.addView(subTrackRow)
@@ -1158,6 +1208,34 @@ class MainActivity : AppCompatActivity() {
             bottomMargin = dp(10)
         })
 
+        fun detectIsAudioMode(): Boolean {
+            if (RemoteCommandBus.isStatusFresh()) return RemoteCommandBus.isStatusIsAudio()
+            val t = RemoteCommandBus.getStatusTitle().lowercase()
+            if (t.isNotBlank()) {
+                val match = playlist.firstOrNull { it.title.equals(RemoteCommandBus.getStatusTitle(), ignoreCase = true) }
+                if (match != null) return match.isAudio
+                if (listOf(".mp3", ".m4a", ".flac", ".wav", ".ogg", ".aac", ".opus").any { t.endsWith(it) }) return true
+            }
+            return RemoteCommandBus.isStatusIsAudio()
+        }
+
+        var localIsAudioMode = detectIsAudioMode()
+        fun applyMediaModeUi(isAudioMode: Boolean) {
+            // Music-only controls
+            particlesRow.visibility = if (isAudioMode) View.VISIBLE else View.GONE
+            // Video-only controls
+            btnAspect.visibility = if (isAudioMode) View.GONE else View.VISIBLE
+            btnAudio.visibility = if (isAudioMode) View.GONE else View.VISIBLE
+            subCard.visibility = if (isAudioMode) View.GONE else View.VISIBLE
+            // Adjust right margin on btnEq so it spans cleanly when btnAudio is hidden
+            val eqLp = btnEq.layoutParams as? LinearLayout.LayoutParams
+            if (eqLp != null) {
+                eqLp.marginEnd = if (isAudioMode) 0 else dp(5)
+                btnEq.layoutParams = eqLp
+            }
+        }
+        applyMediaModeUi(localIsAudioMode)
+
         // 5. Stop & Exit TV Player
         root.addView(Button(this).apply {
             text = "■ توقف کامل و بازگشت به لیست پخش"
@@ -1182,6 +1260,11 @@ class MainActivity : AppCompatActivity() {
                 if (RemoteCommandBus.isStatusFresh()) {
                     val t = RemoteCommandBus.getStatusTitle()
                     if (t.isNotBlank()) tvLiveNow.text = t
+                    val isAudNow = RemoteCommandBus.isStatusIsAudio()
+                    if (isAudNow != localIsAudioMode) {
+                        localIsAudioMode = isAudNow
+                        applyMediaModeUi(isAudNow)
+                    }
                     val pOn = RemoteCommandBus.isStatusParticles()
                     if (pOn != localParticlesOn) {
                         localParticlesOn = pOn

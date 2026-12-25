@@ -127,9 +127,10 @@ class MusicParticlesView @JvmOverloads constructor(
                         i += step
                     }
                     val raw = if (count > 0) (sum / count).coerceIn(0f, 1f) else 0.1f
-                    energy = energy * 0.78f + (raw * 2.2f).coerceIn(0f, 1.4f) * 0.22f
-                    if (raw > 0.35f) {
-                        directionAngle += (if ((ambientClock.toInt() % 2) == 0) 0.08f else -0.08f)
+                    val boosted = (raw * 3.1f).coerceIn(0f, 1.6f)
+                    energy = energy * 0.58f + boosted * 0.42f
+                    if (raw > 0.24f) {
+                        directionAngle += (if ((ambientClock.toInt() % 2) == 0) 0.13f else -0.13f)
                     }
                 }
 
@@ -176,20 +177,20 @@ class MusicParticlesView @JvmOverloads constructor(
         // Smooth ambient pulse fallback when real Visualizer is unavailable
         if (visualizer == null) {
             val targetEnergy = if (playing) {
-                0.35f + 0.42f * abs(sin(ambientClock * 2.1f)) * abs(cos(ambientClock * 0.73f))
+                0.26f + 0.62f * abs(sin(ambientClock * 2.4f)) * abs(cos(ambientClock * 0.85f))
             } else 0.10f
-            energy = energy * 0.88f + targetEnergy * 0.12f
+            energy = energy * 0.75f + targetEnergy * 0.25f
             directionAngle = -0.35f + sin(ambientClock * 0.35f) * 0.55f
         }
 
         // Fast attack on beats, smooth fade on quiet moments
-        val targetVis = energy.coerceIn(0f, 1.25f)
-        val lerp = if (targetVis > visualEnergy) 0.42f else 0.14f
+        val targetVis = energy.coerceIn(0f, 1.5f)
+        val lerp = if (targetVis > visualEnergy) 0.62f else 0.22f
         visualEnergy += (targetVis - visualEnergy) * lerp
         val beatNorm = (visualEnergy / 1.0f).coerceIn(0f, 1f)
         val playFade = if (playing) 1f else 0.35f
 
-        val speedMult = (0.45f + visualEnergy * 2.1f) * (if (playing) 1f else 0.28f)
+        val speedMult = (0.38f + visualEnergy * 2.85f) * (if (playing) 1f else 0.28f)
         val driftX = sin(directionAngle) * 18f * speedMult
         val driftY = -cos(directionAngle) * 14f * speedMult
         val acR = Color.red(accentColor)
@@ -207,10 +208,10 @@ class MusicParticlesView @JvmOverloads constructor(
 
             // Subtle per-particle shimmer combined with strong rhythm-driven opacity
             val shimmer = 0.78f + 0.22f * sin(ambientClock * 2.6f + p.phase)
-            val rhythmAlphaFactor = (0.24f + 0.76f * beatNorm) * playFade
-            val a = (p.alpha * rhythmAlphaFactor * shimmer).toInt().coerceIn(28, 255)
+            val rhythmAlphaFactor = (0.18f + 0.82f * beatNorm) * playFade
+            val a = (p.alpha * rhythmAlphaFactor * shimmer).toInt().coerceIn(24, 255)
             paint.color = Color.argb(a, acR, acG, acB)
-            canvas.drawCircle(p.x, p.y, p.radius * (0.86f + beatNorm * 0.38f), paint)
+            canvas.drawCircle(p.x, p.y, p.radius * (0.82f + beatNorm * 0.62f), paint)
         }
 
         postInvalidateDelayed(21L) // ~47 fps cap

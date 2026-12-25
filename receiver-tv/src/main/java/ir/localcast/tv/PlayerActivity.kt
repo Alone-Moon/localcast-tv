@@ -49,6 +49,9 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -395,8 +398,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun setupSubtitleSettingsPanel() {
         updateSubtitleSettingsLabels()
-        btnAudioTrack.setOnClickListener { cycleAudioTrack() }
-        btnSubTrack.setOnClickListener { cycleSubtitleTrack() }
+        btnAudioTrack.setOnClickListener { showAudioTrackDialog() }
+        btnSubTrack.setOnClickListener { showSubtitleTrackDialog() }
         btnSubFont.setOnClickListener {
             fontIdx = (fontIdx + 1) % FONT_LABELS.size
             saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
@@ -430,6 +433,122 @@ class PlayerActivity : AppCompatActivity() {
             panelSubtitleSettings.visibility = View.GONE
             if (subDelayMs != lastAppliedDelayMs) applyShiftedSubtitleReload()
         }
+    }
+
+    private fun formatTrackLabel(format: androidx.media3.common.Format, prefix: String, idx: Int): String {
+        val lbl = format.label?.takeIf { it.isNotBlank() }
+        val lang = format.language?.takeIf { it.isNotBlank() && it != "und" }
+        return when {
+            lbl != null && lang != null -> "$lbl ($lang)"
+            lbl != null -> lbl
+            lang != null -> "$prefix ${idx + 1} ($lang)"
+            else -> "$prefix ${idx + 1}"
+        }
+    }
+
+    private fun buildTracksJson(type: Int, prefix: String): String {
+        val p = player ?: return "[]"
+        val groups = p.currentTracks.groups.filter { it.type == type }
+        val arr = org.json.JSONArray()
+        for (i in groups.indices) {
+            val g = groups[i]
+            val f = g.getTrackFormat(0)
+            val isSel = if (type == C.TRACK_TYPE_TEXT) {
+                selectedTextTrackIdx != -2 && g.isSelected
+            } else {
+                g.isSelected
+            }
+            val obj = JSONObject()
+                .put("i", i)
+                .put("l", formatTrackLabel(f, prefix, i))
+                .put("s", isSel)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun selectAudioTrack(idx: Int) {
+        val p = player ?: return
+        val audioGroups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audioGroups.isEmpty()) {
+            btnAudioTrack.text = "ترک صدا: تک‌کانال"
+            return
+        }
+        val safeIdx = idx.coerceIn(0, audioGroups.lastIndex)
+        selectedAudioTrackIdx = safeIdx
+        val chosen = audioGroups[safeIdx]
+        val label = formatTrackLabel(chosen.getTrackFormat(0), "ترک صدا", safeIdx)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(chosen.mediaTrackGroup, 0))
+            .build()
+        btnAudioTrack.text = "ترک صدا: $label (${safeIdx + 1}/${audioGroups.size})"
+    }
+
+    private fun selectSubtitleTrack(idx: Int) {
+        val p = player ?: return
+        val textGroups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (idx == -2 || textGroups.isEmpty()) {
+            selectedTextTrackIdx = -2
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+            btnSubTrack.text = if (textGroups.isEmpty()) "زیرنویس فعال: موجود نیست" else "زیرنویس فعال: خاموش"
+            return
+        }
+        val safeIdx = idx.coerceIn(0, textGroups.lastIndex)
+        selectedTextTrackIdx = safeIdx
+        val chosen = textGroups[safeIdx]
+        val label = formatTrackLabel(chosen.getTrackFormat(0), "زیرنویس", safeIdx)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(chosen.mediaTrackGroup, 0))
+            .build()
+        btnSubTrack.text = "زیرنویس فعال: $label (${safeIdx + 1}/${textGroups.size})"
+    }
+
+    private fun showAudioTrackDialog() {
+        val p = player ?: return
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (groups.isEmpty()) {
+            showHud("ترک صدای دیگری موجود نیست")
+            return
+        }
+        val labels = groups.mapIndexed { i, g -> formatTrackLabel(g.getTrackFormat(0), "ترک صدا", i) }.toTypedArray()
+        val checked = groups.indexOfFirst { it.isSelected }.let { if (it >= 0) it else selectedAudioTrackIdx.coerceIn(0, groups.lastIndex) }
+        AlertDialog.Builder(this)
+            .setTitle("انتخاب ترک صدا")
+            .setSingleChoiceItems(labels, checked) { dlg, which ->
+                selectAudioTrack(which)
+                showHud(btnAudioTrack.text.toString())
+                dlg.dismiss()
+            }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
+    private fun showSubtitleTrackDialog() {
+        val p = player ?: return
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (groups.isEmpty()) {
+            showHud("زیرنویس موجود نیست")
+            return
+        }
+        val items = ArrayList<String>()
+        items.add("خاموش (بدون زیرنویس)")
+        groups.forEachIndexed { i, g -> items.add(formatTrackLabel(g.getTrackFormat(0), "زیرنویس", i)) }
+        val checked = if (selectedTextTrackIdx == -2) 0 else {
+            val sel = groups.indexOfFirst { it.isSelected }
+            if (sel >= 0) sel + 1 else 0
+        }
+        AlertDialog.Builder(this)
+            .setTitle("انتخاب زیرنویس")
+            .setSingleChoiceItems(items.toTypedArray(), checked) { dlg, which ->
+                if (which == 0) selectSubtitleTrack(-2) else selectSubtitleTrack(which - 1)
+                showHud(btnSubTrack.text.toString())
+                dlg.dismiss()
+            }
+            .setNegativeButton("بستن", null)
+            .show()
     }
 
     private fun cycleAudioTrack() {
@@ -504,9 +623,14 @@ class PlayerActivity : AppCompatActivity() {
         val base = when (fontIdx) {
             0 -> {
                 val resId = resources.getIdentifier("vazirmatn", "font", packageName)
-                if (resId != 0) {
-                    try { ResourcesCompat.getFont(this, resId) ?: Typeface.SANS_SERIF } catch (_: Exception) { Typeface.SANS_SERIF }
-                } else Typeface.SANS_SERIF
+                val fromRes = if (resId != 0) {
+                    try { ResourcesCompat.getFont(this, resId) } catch (_: Exception) { null }
+                } else null
+                fromRes ?: try {
+                    Typeface.createFromAsset(assets, "fonts/vazirmatn.ttf")
+                } catch (_: Exception) {
+                    Typeface.SANS_SERIF
+                }
             }
             2 -> Typeface.SERIF
             3 -> Typeface.MONOSPACE
@@ -551,6 +675,68 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun normalizePersianSubtitle(raw: String): String {
+        if (raw.isBlank()) return raw
+        val normalized = raw
+            .replace('\u064A', '\u06CC') // Arabic Yeh -> Persian Yeh
+            .replace('\u0649', '\u06CC') // Alef Maksura -> Persian Yeh
+            .replace('\u0643', '\u06A9') // Arabic Kaf -> Persian Kaf
+        val persianRegex = Regex("[\u0600-\u06FF]")
+        val timeRegex = Regex("^\\d{2}:\\d{2}:\\d{2}[,.]\\d{3}\\s*-->")
+        val indexRegex = Regex("^\\d+$")
+        val lines = normalized.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        val out = StringBuilder(normalized.length + lines.size * 2)
+        for (idx in lines.indices) {
+            val line = lines[idx]
+            val trimmed = line.trim()
+            val shouldAddRlm = trimmed.isNotEmpty()
+                && !indexRegex.matches(trimmed)
+                && !timeRegex.containsMatchIn(trimmed)
+                && !trimmed.startsWith("WEBVTT")
+                && !trimmed.startsWith("NOTE")
+                && !trimmed.startsWith("STYLE")
+                && !trimmed.startsWith("\u200F")
+                && !trimmed.startsWith("\u202B")
+                && !trimmed.startsWith("\u2067")
+                && persianRegex.containsMatchIn(trimmed)
+            if (shouldAddRlm) {
+                out.append('\u200F').append(line)
+            } else {
+                out.append(line)
+            }
+            if (idx < lines.lastIndex) out.append('\n')
+        }
+        return out.toString()
+    }
+
+    private fun decodeSubtitleBytes(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        // Strip BOM if present
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16LE"))
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16BE"))
+        }
+        // Strict UTF-8 check; fall back to Windows-1256 (Persian/Arabic ANSI) on invalid bytes
+        return try {
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        } catch (_: Exception) {
+            try {
+                String(bytes, Charset.forName("windows-1256"))
+            } catch (_: Exception) {
+                String(bytes, StandardCharsets.UTF_8)
+            }
+        }
+    }
+
     private fun downloadSubtitleAndLoad() {
         val idForLoad = currentVideoId
         val mimeForLoad = currentSubMime
@@ -563,7 +749,7 @@ class PlayerActivity : AppCompatActivity() {
                     readTimeout = 5000
                 }
                 if (conn.responseCode == 200) {
-                    text = conn.inputStream.readBytes().toString(StandardCharsets.UTF_8)
+                    text = normalizePersianSubtitle(decodeSubtitleBytes(conn.inputStream.readBytes()))
                 }
                 conn.disconnect()
             } catch (_: Exception) {}
@@ -844,6 +1030,8 @@ class PlayerActivity : AppCompatActivity() {
         var pos = 0L
         var dur = 0L
         var playing = false
+        var audioTracksJson = "[]"
+        var subTracksJson = "[]"
         val latch = java.util.concurrent.CountDownLatch(1)
         runOnUiThread {
             try {
@@ -852,6 +1040,10 @@ class PlayerActivity : AppCompatActivity() {
                     pos = p.currentPosition.coerceAtLeast(0L)
                     dur = p.duration.coerceAtLeast(0L)
                     playing = p.isPlaying
+                    if (!currentIsAudio) {
+                        audioTracksJson = buildTracksJson(C.TRACK_TYPE_AUDIO, "ترک صدا")
+                        subTracksJson = buildTracksJson(C.TRACK_TYPE_TEXT, "زیرنویس")
+                    }
                 }
             } catch (_: Exception) {}
             latch.countDown()
@@ -860,7 +1052,9 @@ class PlayerActivity : AppCompatActivity() {
         var conn: HttpURLConnection? = null
         try {
             val encTitle = java.net.URLEncoder.encode(title, "UTF-8")
-            val urlStr = "http://$serverAddress/remote/status?title=$encTitle&pos=$pos&dur=$dur&playing=${if (playing) "1" else "0"}&particles=${if (musicParticlesEnabled) "1" else "0"}"
+            val encAudio = java.net.URLEncoder.encode(audioTracksJson, "UTF-8")
+            val encSub = java.net.URLEncoder.encode(subTracksJson, "UTF-8")
+            val urlStr = "http://$serverAddress/remote/status?title=$encTitle&pos=$pos&dur=$dur&playing=${if (playing) "1" else "0"}&particles=${if (musicParticlesEnabled) "1" else "0"}&isAudio=${if (currentIsAudio) "1" else "0"}&audioTracks=$encAudio&subTracks=$encSub"
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 1500
                 readTimeout = 1500
@@ -914,6 +1108,20 @@ class PlayerActivity : AppCompatActivity() {
             cmd == "sub:cycle" -> {
                 cycleSubtitleTrack()
                 showHud(btnSubTrack.text.toString())
+            }
+            cmd.startsWith("audio:select:") -> {
+                val idx = cmd.removePrefix("audio:select:").toIntOrNull()
+                if (idx != null) {
+                    selectAudioTrack(idx)
+                    showHud(btnAudioTrack.text.toString())
+                }
+            }
+            cmd.startsWith("sub:select:") -> {
+                val idx = cmd.removePrefix("sub:select:").toIntOrNull()
+                if (idx != null) {
+                    selectSubtitleTrack(idx)
+                    showHud(btnSubTrack.text.toString())
+                }
             }
             cmd == "sub_font:cycle" -> {
                 fontIdx = (fontIdx + 1) % FONT_LABELS.size
@@ -1111,6 +1319,11 @@ class PlayerActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
+    private fun isVideoProgressFocused(): Boolean {
+        val focused = currentFocus ?: return false
+        return focused.id == androidx.media3.ui.R.id.exo_progress
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (currentIsAudio) revealMusicChrome()
@@ -1127,30 +1340,82 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 return super.dispatchKeyEvent(event)
             }
+            if (!currentIsAudio && playerView.isControllerFullyVisible && event.keyCode == KeyEvent.KEYCODE_BACK) {
+                playerView.hideController()
+                return true
+            }
 
             val p = player
             if (p != null) {
                 when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                         p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
                         showHud("۱۰ ثانیه جلو ⏩")
                         if (!currentIsAudio) playerView.showController()
                         return true
                     }
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
                         p.seekTo((p.currentPosition - SEEK_STEP_MS).coerceAtLeast(0L))
                         showHud("⏪ ۱۰ ثانیه عقب")
                         if (!currentIsAudio) playerView.showController()
                         return true
                     }
-                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (currentIsAudio) {
+                            p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
+                            showHud("۱۰ ثانیه جلو ⏩")
+                            return true
+                        }
+                        if (playerView.isControllerFullyVisible && isVideoProgressFocused()) {
+                            p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
+                            showHud("۱۰ ثانیه جلو ⏩")
+                            playerView.showController()
+                            return true
+                        }
+                        return super.dispatchKeyEvent(event)
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (currentIsAudio) {
+                            p.seekTo((p.currentPosition - SEEK_STEP_MS).coerceAtLeast(0L))
+                            showHud("⏪ ۱۰ ثانیه عقب")
+                            return true
+                        }
+                        if (playerView.isControllerFullyVisible && isVideoProgressFocused()) {
+                            p.seekTo((p.currentPosition - SEEK_STEP_MS).coerceAtLeast(0L))
+                            showHud("⏪ ۱۰ ثانیه عقب")
+                            playerView.showController()
+                            return true
+                        }
+                        return super.dispatchKeyEvent(event)
+                    }
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                        if (currentIndex + 1 in queueIds.indices) {
+                            playQueueIndex(currentIndex + 1)
+                            showHud("⏭ مورد بعدی")
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                        if (currentIndex - 1 in queueIds.indices) {
+                            playQueueIndex(currentIndex - 1)
+                            showHud("⏮ مورد قبلی")
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_MENU -> {
+                        if (!currentIsAudio) {
+                            panelSubtitleSettings.visibility = View.VISIBLE
+                            btnAudioTrack.requestFocus()
+                            return true
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> {
                         if (currentIsAudio) {
                             btnToggleParticles.requestFocus()
                             return true
                         }
                         if (!playerView.isControllerFullyVisible) {
-                            panelSubtitleSettings.visibility = View.VISIBLE
-                            btnAudioTrack.requestFocus()
+                            playerView.showController()
                             return true
                         }
                     }
@@ -1160,26 +1425,29 @@ class PlayerActivity : AppCompatActivity() {
                             layoutMusicMode.requestFocus()
                             return true
                         }
-                        if (!playerView.isControllerFullyVisible) {
-                            cycleEqualizerPreset()
+                        if (!currentIsAudio && !playerView.isControllerFullyVisible) {
+                            playerView.showController()
                             return true
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (currentIsAudio && btnToggleParticles.hasFocus()) {
-                            return super.dispatchKeyEvent(event)
-                        }
-                        if (!playerView.isControllerFullyVisible) {
+                        if (currentIsAudio) {
+                            if (btnToggleParticles.hasFocus()) {
+                                return super.dispatchKeyEvent(event)
+                            }
                             if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
                             else { p.play(); showHud("▶ ادامه") }
-                            if (!currentIsAudio) playerView.showController()
+                            return true
+                        }
+                        if (!playerView.isControllerFullyVisible) {
+                            playerView.showController()
                             return true
                         }
                     }
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                         if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
                         else { p.play(); showHud("▶ ادامه") }
-                        playerView.showController()
+                        if (!currentIsAudio) playerView.showController()
                         return true
                     }
                 }
@@ -1268,57 +1536,68 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyMusicAmbientColors(dominantColor: Int, accentColor: Int) {
-        val boostHsv = FloatArray(3)
-        Color.colorToHSV(dominantColor, boostHsv)
-        boostHsv[1] = (boostHsv[1] * 1.28f).coerceIn(0f, 1f)
-        boostHsv[2] = boostHsv[2].coerceAtLeast(0.76f)
-        val vivid = Color.HSVToColor(boostHsv)
+        val bgHsv = FloatArray(3)
+        Color.colorToHSV(dominantColor, bgHsv)
+        bgHsv[1] = (bgHsv[1] * 1.15f).coerceIn(0f, 0.88f)
+        // Keep background rich and cinematic so white text & progress bar stay crisp on bright covers
+        bgHsv[2] = bgHsv[2].coerceIn(0.32f, 0.56f)
+        val richBase = Color.HSVToColor(bgHsv)
 
         val darkCorner = Color.rgb(
-            (Color.red(vivid) * 0.90f).toInt().coerceIn(0, 255),
-            (Color.green(vivid) * 0.90f).toInt().coerceIn(0, 255),
-            (Color.blue(vivid) * 0.90f).toInt().coerceIn(0, 255)
+            (Color.red(richBase) * 0.92f).toInt().coerceIn(0, 255),
+            (Color.green(richBase) * 0.92f).toInt().coerceIn(0, 255),
+            (Color.blue(richBase) * 0.92f).toInt().coerceIn(0, 255)
         )
         val midTone = Color.rgb(
-            (Color.red(vivid) * 0.50f + 14f).toInt().coerceIn(0, 255),
-            (Color.green(vivid) * 0.50f + 14f).toInt().coerceIn(0, 255),
-            (Color.blue(vivid) * 0.50f + 18f).toInt().coerceIn(0, 255)
+            (Color.red(richBase) * 0.48f + 12f).toInt().coerceIn(0, 255),
+            (Color.green(richBase) * 0.48f + 12f).toInt().coerceIn(0, 255),
+            (Color.blue(richBase) * 0.48f + 16f).toInt().coerceIn(0, 255)
         )
-        val deepCharcoal = Color.parseColor("#1F1F26")
+        val deepCharcoal = Color.parseColor("#14141A")
         val grad = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(darkCorner, midTone, deepCharcoal)
         )
         musicBgGradient.background = grad
+
         val d = resources.displayMetrics.density
-        val glowStart = Color.argb(155, Color.red(vivid), Color.green(vivid), Color.blue(vivid))
-        val glowEnd = Color.argb(0, Color.red(vivid), Color.green(vivid), Color.blue(vivid))
+        // Emit soft luminous glow outward from the cover border using the accent color
+        val acR = Color.red(accentColor)
+        val acG = Color.green(accentColor)
+        val acB = Color.blue(accentColor)
         val glowDrawable = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             gradientType = GradientDrawable.RADIAL_GRADIENT
-            gradientRadius = 155f * d
-            colors = intArrayOf(glowStart, glowEnd)
+            gradientRadius = 215f * d
+            colors = intArrayOf(
+                Color.argb(215, acR, acG, acB),
+                Color.argb(95, acR, acG, acB),
+                Color.argb(0, acR, acG, acB)
+            )
         }
         musicCoverGlow.background = glowDrawable
-        val rimStrokeColor = Color.argb(215, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+
+        val rimWidthPx = (3.4f * d).toInt().coerceAtLeast(4)
+        val rimStrokeColor = Color.argb(242, acR, acG, acB)
         val coverFrameDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 14f * d
             setColor(Color.parseColor("#141418"))
-            setStroke((1.8f * d).toInt().coerceAtLeast(2), rimStrokeColor)
+            setStroke(rimWidthPx, rimStrokeColor)
         }
         musicCoverCard.background = coverFrameDrawable
         musicCoverCard.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         musicCoverCard.clipToOutline = true
+        musicCoverCard.elevation = 18f * d
         val rimOverlay = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 14f * d
             setColor(Color.TRANSPARENT)
-            setStroke((1.8f * d).toInt().coerceAtLeast(2), rimStrokeColor)
+            setStroke(rimWidthPx, rimStrokeColor)
         }
         musicCoverCard.foreground = rimOverlay
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val borderGlowColor = Color.argb(230, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            val borderGlowColor = Color.argb(245, acR, acG, acB)
             musicCoverCard.outlineSpotShadowColor = borderGlowColor
             musicCoverCard.outlineAmbientShadowColor = borderGlowColor
         }
@@ -1328,40 +1607,94 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun extractCoverColors(bmp: Bitmap): Pair<Int, Int> {
-        val scaled = try { Bitmap.createScaledBitmap(bmp, 24, 24, true) } catch (_: Exception) { bmp }
-        var sumR = 0L; var sumG = 0L; var sumB = 0L; var count = 0L
-        var bestAccent = Color.parseColor("#F43F5E")
-        var bestScore = -1f
+        val scaled = try { Bitmap.createScaledBitmap(bmp, 32, 32, true) } catch (_: Exception) { bmp }
+        val bucketCount = 24 // 15° Hue buckets
+        val bCount = IntArray(bucketCount)
+        val bSumR = LongArray(bucketCount)
+        val bSumG = LongArray(bucketCount)
+        val bSumB = LongArray(bucketCount)
+        val bSumSat = FloatArray(bucketCount)
+        val bSumVal = FloatArray(bucketCount)
+
+        var sumR = 0L; var sumG = 0L; var sumB = 0L; var total = 0
+        var chromaticTotal = 0
         val hsv = FloatArray(3)
         for (y in 0 until scaled.height) {
             for (x in 0 until scaled.width) {
                 val c = scaled.getPixel(x, y)
                 val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
-                sumR += r; sumG += g; sumB += b; count++
+                sumR += r; sumG += g; sumB += b; total++
                 Color.colorToHSV(c, hsv)
-                val sat = hsv[1]; val valB = hsv[2]
-                // Favor saturated, mid-to-bright tones for crisp progress bar & particles
-                val score = sat * 1.4f + (if (valB in 0.35f..0.95f) 0.6f else 0.1f)
-                if (score > bestScore && sat > 0.18f && valB > 0.25f) {
-                    bestScore = score
-                    bestAccent = c
+                val hue = hsv[0]; val sat = hsv[1]; val valB = hsv[2]
+                if (sat > 0.16f && valB > 0.12f) {
+                    val idx = ((hue / 15f).toInt()).coerceIn(0, bucketCount - 1)
+                    bCount[idx]++
+                    bSumR[idx] += r
+                    bSumG[idx] += g
+                    bSumB[idx] += b
+                    bSumSat[idx] += sat
+                    bSumVal[idx] += valB
+                    chromaticTotal++
                 }
             }
         }
         if (scaled !== bmp) {
             try { scaled.recycle() } catch (_: Exception) {}
         }
-        val avg = if (count > 0L) {
-            Color.rgb((sumR / count).toInt(), (sumG / count).toInt(), (sumB / count).toInt())
+
+        val avg = if (total > 0) {
+            Color.rgb((sumR / total).toInt(), (sumG / total).toInt(), (sumB / total).toInt())
         } else {
             Color.parseColor("#2A2A34")
         }
-        // Brighten accent slightly if too dark
-        Color.colorToHSV(bestAccent, hsv)
+
+        // 1. Dominant background color: most frequent Hue bucket covering >= 8% of the cover
+        var domIdx = -1
+        var maxCount = 0
+        for (i in 0 until bucketCount) {
+            if (bCount[i] > maxCount) {
+                maxCount = bCount[i]
+                domIdx = i
+            }
+        }
+        val finalDom = if (domIdx >= 0 && total > 0 && chromaticTotal >= (total * 0.08f)) {
+            val cnt = bCount[domIdx]
+            Color.rgb((bSumR[domIdx] / cnt).toInt(), (bSumG[domIdx] / cnt).toInt(), (bSumB[domIdx] / cnt).toInt())
+        } else {
+            avg
+        }
+
+        // 2. Accent color: vivid Hue bucket with at least 5% pixel share (no single-pixel glitches)
+        val minAccentShare = (total * 0.05f).toInt().coerceAtLeast(1)
+        var accIdx = -1
+        var bestAccScore = -1f
+        for (i in 0 until bucketCount) {
+            val cnt = bCount[i]
+            if (cnt >= minAccentShare) {
+                val meanSat = bSumSat[i] / cnt
+                val meanVal = bSumVal[i] / cnt
+                val share = cnt.toFloat() / total.coerceAtLeast(1)
+                val score = meanSat * 1.35f + share * 0.55f + (if (meanVal in 0.35f..0.95f) 0.35f else 0.1f)
+                if (score > bestAccScore) {
+                    bestAccScore = score
+                    accIdx = i
+                }
+            }
+        }
+
+        val rawAccent = when {
+            accIdx >= 0 -> {
+                val cnt = bCount[accIdx]
+                Color.rgb((bSumR[accIdx] / cnt).toInt(), (bSumG[accIdx] / cnt).toInt(), (bSumB[accIdx] / cnt).toInt())
+            }
+            domIdx >= 0 -> finalDom
+            else -> Color.parseColor("#E4E4E7")
+        }
+
+        Color.colorToHSV(rawAccent, hsv)
         hsv[1] = (hsv[1] * 1.18f).coerceIn(0f, 1f)
-        if (hsv[2] < 0.84f) hsv[2] = 0.95f
-        val finalAccent = if (bestScore > 0f) Color.HSVToColor(hsv) else Color.parseColor("#E4E4E7")
-        val finalDom = if (bestScore > 0f) bestAccent else avg
+        if (hsv[2] < 0.86f) hsv[2] = 0.96f
+        val finalAccent = if (total > 0 && (accIdx >= 0 || domIdx >= 0)) Color.HSVToColor(hsv) else Color.parseColor("#E4E4E7")
         return Pair(finalDom, finalAccent)
     }
 

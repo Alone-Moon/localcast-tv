@@ -10,6 +10,9 @@ public final class RemoteCommandBus {
     private static volatile long statusDurMs = 0L;
     private static volatile boolean statusPlaying = false;
     private static volatile boolean statusParticles = true;
+    private static volatile boolean statusIsAudio = false;
+    private static volatile String statusAudioTracks = "[]";
+    private static volatile String statusSubTracks = "[]";
     private static volatile long statusUpdatedAt = 0L;
 
     public static void push(String cmd) {
@@ -24,11 +27,23 @@ public final class RemoteCommandBus {
     }
 
     public static void updateStatus(String title, long posMs, long durMs, boolean playing, boolean particles) {
+        updateStatus(title, posMs, durMs, playing, particles, statusIsAudio);
+    }
+
+    public static void updateStatus(String title, long posMs, long durMs, boolean playing, boolean particles, boolean isAudio) {
+        updateStatus(title, posMs, durMs, playing, particles, isAudio, statusAudioTracks, statusSubTracks);
+    }
+
+    public static void updateStatus(String title, long posMs, long durMs, boolean playing, boolean particles, boolean isAudio,
+                                    String audioTracksJson, String subTracksJson) {
         statusTitle = title != null ? title : "";
         statusPosMs = Math.max(0L, posMs);
         statusDurMs = Math.max(0L, durMs);
         statusPlaying = playing;
         statusParticles = particles;
+        statusIsAudio = isAudio;
+        statusAudioTracks = (audioTracksJson != null && !audioTracksJson.isEmpty()) ? audioTracksJson : "[]";
+        statusSubTracks = (subTracksJson != null && !subTracksJson.isEmpty()) ? subTracksJson : "[]";
         statusUpdatedAt = System.currentTimeMillis();
     }
 
@@ -41,4 +56,7 @@ public final class RemoteCommandBus {
     public static long getStatusDurMs() { return statusDurMs; }
     public static boolean isStatusPlaying() { return statusPlaying; }
     public static boolean isStatusParticles() { return statusParticles; }
+    public static boolean isStatusIsAudio() { return statusIsAudio; }
+    public static String getStatusAudioTracks() { return statusAudioTracks; }
+    public static String getStatusSubTracks() { return statusSubTracks; }
 }
