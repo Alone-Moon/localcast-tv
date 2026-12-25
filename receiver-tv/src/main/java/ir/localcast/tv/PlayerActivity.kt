@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -36,6 +37,12 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.kt.withAssMkvSupport
+import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
+import io.github.peerless2012.ass.media.type.AssRenderType
+import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
@@ -130,6 +137,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var btnSubClose: Button
 
     private var player: ExoPlayer? = null
+    private var assHandler: AssHandler? = null
+    private var assSubtitleView: AssSubtitleView? = null
     private var playerListener: Player.Listener? = null
     private var equalizer: android.media.audiofx.Equalizer? = null
     private var simpleCache: SimpleCache? = null
@@ -640,13 +649,37 @@ class PlayerActivity : AppCompatActivity() {
             .setContentType(if (currentIsAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        player = ExoPlayer.Builder(this)
+        val mediaSourceFactory = if (!currentIsAudio) {
+            val handlerAss = AssHandler(AssRenderType.OVERLAY_CANVAS)
+            assHandler = handlerAss
+            val assParserFactory = AssSubtitleParserFactory(handlerAss)
+            val extractorsFactory = DefaultExtractorsFactory()
+                .setSubtitleParserFactory(assParserFactory)
+                .withAssMkvSupport(assParserFactory, handlerAss)
+            DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+        } else {
+            assHandler = null
+            DefaultMediaSourceFactory(dataSourceFactory)
+        }
+
+        val builtPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttrs, true)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(mediaSourceFactory)
             .build()
+        player = builtPlayer
 
-        playerView.player = player
+        assHandler?.let { handlerAss ->
+            handlerAss.init(builtPlayer)
+            playerView.subtitleView?.let { subView ->
+                assSubtitleView?.let { old -> try { subView.removeView(old) } catch (_: Exception) {} }
+                val newAssView = AssSubtitleView(this, handlerAss)
+                assSubtitleView = newAssView
+                subView.addView(newAssView)
+            }
+        }
+
+        playerView.player = builtPlayer
 
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1185,7 +1218,8 @@ class PlayerActivity : AppCompatActivity() {
         val targetScale = if (isPlaying) 1.0f else 0.91f
         val targetAlpha = if (isPlaying) 1.0f else 0.72f
         val glowAlpha = if (isPlaying) 0.90f else 0.35f
-        musicCoverCard.animate().scaleX(targetScale).scaleY(targetScale).alpha(targetAlpha).setDuration(260).start()
+        val targetTz = if (isPlaying) 4f * resources.displayMetrics.density else -8f * resources.displayMetrics.density
+        musicCoverCard.animate().scaleX(targetScale).scaleY(targetScale).alpha(targetAlpha).translationZ(targetTz).setDuration(260).start()
         musicCoverGlow.animate().alpha(glowAlpha).setDuration(260).start()
     }
 
@@ -1283,6 +1317,11 @@ class PlayerActivity : AppCompatActivity() {
             setStroke((1.8f * d).toInt().coerceAtLeast(2), rimStrokeColor)
         }
         musicCoverCard.foreground = rimOverlay
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val borderGlowColor = Color.argb(230, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            musicCoverCard.outlineSpotShadowColor = borderGlowColor
+            musicCoverCard.outlineAmbientShadowColor = borderGlowColor
+        }
         miniEqBars.setBarColor(accentColor)
         pbMusicProgress.progressTintList = ColorStateList.valueOf(accentColor)
         musicParticlesView.setAccentColor(accentColor)
@@ -1492,6 +1531,11 @@ class PlayerActivity : AppCompatActivity() {
             equalizer = null
             playerListener?.let { l -> try { player?.removeListener(l) } catch (_: Exception) {} }
             playerListener = null
+            assSubtitleView?.let { av ->
+                try { playerView.subtitleView?.removeView(av) } catch (_: Exception) {}
+            }
+            assSubtitleView = null
+            assHandler = null
             playerView.player = null
             player?.release()
             player = null

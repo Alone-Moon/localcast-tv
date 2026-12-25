@@ -310,7 +310,7 @@ class MainActivity : AppCompatActivity() {
         viewBackdropScrim.setBackgroundResource(if (isLightTheme) R.drawable.tv_hero_fade_light else R.drawable.tv_hero_fade_dark)
         playlistSectionRoot.setBackgroundColor(Color.parseColor(if (isLightTheme) "#F6F6F7" else "#09090B"))
         if (ivHeroBackdrop.drawable != null) {
-            ivHeroBackdrop.alpha = if (isLightTheme) 0.16f else 0.26f
+            ivHeroBackdrop.alpha = if (isLightTheme) 0.42f else 0.58f
         }
         tvDrawerContainer.setBackgroundColor(Color.parseColor(if (isLightTheme) "#FFFFFF" else "#141418"))
         tvBrandTitle.setTextColor(textPrimary)
@@ -483,30 +483,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyHeroBackdrop(isAudio: Boolean, bmp: android.graphics.Bitmap) {
+        val targetAlpha = if (isLightTheme) 0.42f else 0.58f
         if (isAudio) {
             val avg = TvPlaylistAdapter.extractAmbientColor(bmp)
-            val topColor = if (isLightTheme) {
-                Color.rgb(
-                    ((Color.red(avg) * 0.28f) + 245f * 0.72f).toInt().coerceIn(0, 255),
-                    ((Color.green(avg) * 0.28f) + 245f * 0.72f).toInt().coerceIn(0, 255),
-                    ((Color.blue(avg) * 0.28f) + 247f * 0.72f).toInt().coerceIn(0, 255)
+            val tintTop = if (isLightTheme) {
+                Color.argb(
+                    110,
+                    ((Color.red(avg) * 0.45f) + 245f * 0.55f).toInt().coerceIn(0, 255),
+                    ((Color.green(avg) * 0.45f) + 245f * 0.55f).toInt().coerceIn(0, 255),
+                    ((Color.blue(avg) * 0.45f) + 247f * 0.55f).toInt().coerceIn(0, 255)
                 )
             } else {
-                Color.rgb(
-                    (Color.red(avg) * 0.42f + 10f).toInt().coerceIn(0, 255),
-                    (Color.green(avg) * 0.42f + 10f).toInt().coerceIn(0, 255),
-                    (Color.blue(avg) * 0.42f + 14f).toInt().coerceIn(0, 255)
+                Color.argb(
+                    125,
+                    (Color.red(avg) * 0.65f).toInt().coerceIn(0, 255),
+                    (Color.green(avg) * 0.65f).toInt().coerceIn(0, 255),
+                    (Color.blue(avg) * 0.65f).toInt().coerceIn(0, 255)
                 )
             }
-            val endColor = Color.parseColor(if (isLightTheme) "#F5F5F7" else "#09090B")
-            ivHeroBackdrop.setImageDrawable(null)
+            val endColor = Color.parseColor(if (isLightTheme) "#00F5F5F7" else "#0009090B")
             ivHeroBackdrop.background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(topColor, endColor)
+                intArrayOf(tintTop, endColor)
             )
-            ivHeroBackdrop.animate().alpha(1f).setDuration(260).start()
+            ivHeroBackdrop.setImageBitmap(bmp)
+            ivHeroBackdrop.animate().alpha(targetAlpha).setDuration(260).start()
         } else {
-            val targetAlpha = if (isLightTheme) 0.16f else 0.26f
             ivHeroBackdrop.background = null
             ivHeroBackdrop.setImageBitmap(bmp)
             ivHeroBackdrop.animate().alpha(targetAlpha).setDuration(280).start()

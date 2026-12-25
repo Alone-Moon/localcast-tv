@@ -42,6 +42,7 @@ class MusicParticlesView @JvmOverloads constructor(
     private var playing = false
     private var lastFrameMs = 0L
     private var energy = 0.25f
+    private var visualEnergy = 0.25f
     private var directionAngle = -0.35f
     private var ambientClock = 0f
 
@@ -181,9 +182,19 @@ class MusicParticlesView @JvmOverloads constructor(
             directionAngle = -0.35f + sin(ambientClock * 0.35f) * 0.55f
         }
 
-        val speedMult = (0.45f + energy * 2.1f) * (if (playing) 1f else 0.28f)
+        // Fast attack on beats, smooth fade on quiet moments
+        val targetVis = energy.coerceIn(0f, 1.25f)
+        val lerp = if (targetVis > visualEnergy) 0.42f else 0.14f
+        visualEnergy += (targetVis - visualEnergy) * lerp
+        val beatNorm = (visualEnergy / 1.0f).coerceIn(0f, 1f)
+        val playFade = if (playing) 1f else 0.35f
+
+        val speedMult = (0.45f + visualEnergy * 2.1f) * (if (playing) 1f else 0.28f)
         val driftX = sin(directionAngle) * 18f * speedMult
         val driftY = -cos(directionAngle) * 14f * speedMult
+        val acR = Color.red(accentColor)
+        val acG = Color.green(accentColor)
+        val acB = Color.blue(accentColor)
 
         for (p in particles) {
             p.x += (p.vx * speedMult + driftX) * dt
@@ -194,13 +205,15 @@ class MusicParticlesView @JvmOverloads constructor(
             if (p.y < -12f) p.y = h + 12f
             if (p.y > h + 12f) p.y = -12f
 
-            val twinkle = 0.82f + 0.18f * sin(ambientClock * 2.4f + p.phase)
-            val a = (p.alpha * twinkle).toInt().coerceIn(155, 255)
-            paint.color = Color.argb(a, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-            canvas.drawCircle(p.x, p.y, p.radius * (0.92f + energy * 0.16f), paint)
+            // Subtle per-particle shimmer combined with strong rhythm-driven opacity
+            val shimmer = 0.78f + 0.22f * sin(ambientClock * 2.6f + p.phase)
+            val rhythmAlphaFactor = (0.24f + 0.76f * beatNorm) * playFade
+            val a = (p.alpha * rhythmAlphaFactor * shimmer).toInt().coerceIn(28, 255)
+            paint.color = Color.argb(a, acR, acG, acB)
+            canvas.drawCircle(p.x, p.y, p.radius * (0.86f + beatNorm * 0.38f), paint)
         }
 
-        postInvalidateDelayed(33L) // ~30 fps cap keeps low-RAM TV smooth and cool
+        postInvalidateDelayed(21L) // ~47 fps cap
     }
 
     override fun onDetachedFromWindow() {
