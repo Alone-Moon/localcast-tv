@@ -57,6 +57,11 @@ class TvPlaylistAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
+        // A recycled card must not keep the zoom of its previous focus
+        holder.root.animate().cancel()
+        val zoom = if (holder.root.isFocused) 1.05f else 1.0f
+        holder.root.scaleX = zoom
+        holder.root.scaleY = zoom
 
         if (isLightTheme) {
             holder.root.setBackgroundResource(R.drawable.tv_media_card_bg_light)

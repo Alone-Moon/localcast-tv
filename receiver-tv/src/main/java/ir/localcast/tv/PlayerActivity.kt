@@ -24,6 +24,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -39,11 +40,6 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
-import io.github.peerless2012.ass.media.AssHandler
-import io.github.peerless2012.ass.media.kt.withAssMkvSupport
-import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
-import io.github.peerless2012.ass.media.type.AssRenderType
-import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
@@ -71,6 +67,7 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_QUEUE_SUB_MIME = "queue_sub_mime"
 
         private const val SEEK_STEP_MS = 10_000L
+        private const val MAX_NETWORK_RETRIES = 5
         private const val RAM_BUFFER_BYTES = 24 * 1024 * 1024
         private const val SAVE_INTERVAL_MS = 5_000L
         private const val PREFS_POSITIONS = "localcast_positions"
@@ -141,14 +138,13 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var btnSubClose: Button
 
     private var player: ExoPlayer? = null
-    private var assHandler: AssHandler? = null
-    private var assSubtitleView: AssSubtitleView? = null
     private var playerListener: Player.Listener? = null
     private var equalizer: android.media.audiofx.Equalizer? = null
     private var simpleCache: SimpleCache? = null
     private var streamCacheDir: File? = null
 
     private var serverAddress: String = ""
+    private var songPanel: SongPanel? = null
     private var currentCacheMb: Int = 100
     private var queueIds = ArrayList<String>()
     private var queueTitles = ArrayList<String>()
@@ -182,6 +178,12 @@ class PlayerActivity : AppCompatActivity() {
         finish()
     }
     private var lastStatusPushMs: Long = 0L
+    private var isInBackground = false
+    private var loadedVideoId: String? = null // the item that is actually inside the player
+    private var networkRetries = 0
+    private val retryRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) player?.prepare()
+    }
     private var subDelayMs: Long = 0L
     private var lastAppliedDelayMs: Long = 0L
     private var eqPresetIndex: Int = 0
@@ -268,6 +270,8 @@ class PlayerActivity : AppCompatActivity() {
         tvMusicTitle = findViewById(R.id.tvMusicTitle)
         tvMusicSubtitle = findViewById(R.id.tvMusicSubtitle)
         pbMusicProgress = findViewById(R.id.pbMusicProgress)
+        pbMusicProgress.isFocusable = true
+        pbMusicProgress.setOnFocusChangeListener { v, focused -> v.scaleY = if (focused) 2.5f else 1f }
         tvMusicElapsed = findViewById(R.id.tvMusicElapsed)
         tvMusicRemaining = findViewById(R.id.tvMusicRemaining)
         musicCoverCard.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
@@ -333,7 +337,6 @@ class PlayerActivity : AppCompatActivity() {
 
         btnPlayNextNow.setOnClickListener {
             handler.removeCallbacks(countdownRunnable)
-        handler.removeCallbacks(sleepStopRunnable)
             panelNextEpisode.visibility = View.GONE
             playQueueIndex(currentIndex + 1)
         }
@@ -371,6 +374,9 @@ class PlayerActivity : AppCompatActivity() {
     private fun playQueueIndex(index: Int) {
         if (queueIds.isEmpty() || index !in queueIds.indices) return
         saveCurrentPosition()
+        loadedVideoId = null
+        handler.removeCallbacks(retryRunnable)
+        networkRetries = 0
         handler.removeCallbacks(countdownRunnable)
         panelNextEpisode.visibility = View.GONE
 
@@ -389,6 +395,8 @@ class PlayerActivity : AppCompatActivity() {
         updateSubtitleSettingsLabels()
 
         if (currentHasSub && !currentIsAudio) {
+            player?.stop()
+            player?.clearMediaItems()
             showStatus("در حال بارگذاری زیرنویس...")
             downloadSubtitleAndLoad()
         } else {
@@ -676,8 +684,28 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun normalizeAssSubtitle(raw: String): String {
+        val persian = Regex("[\u0600-\u06FF]")
+        var inEvents = false
+        var fieldCount = 10
+        return raw.replace("\r\n", "\n").replace("\r", "\n").split("\n").joinToString("\n") { line ->
+            if (line.startsWith("[")) inEvents = line.trim().equals("[Events]", ignoreCase = true)
+            if (inEvents && line.startsWith("Format:")) fieldCount = line.split(",").size
+            if (!inEvents || !line.startsWith("Dialogue:")) return@joinToString line
+            val fields = line.split(",", limit = fieldCount).toMutableList()
+            if (fields.size < fieldCount || !persian.containsMatchIn(fields.last())) return@joinToString line
+            val text = fields.last()
+                .replace('\u064A', '\u06CC')
+                .replace('\u0649', '\u06CC')
+                .replace('\u0643', '\u06A9')
+            fields[fields.lastIndex] = "\u200F" + text.replace("\\N", "\\N\u200F")
+            fields.joinToString(",")
+        }
+    }
+
     private fun normalizePersianSubtitle(raw: String): String {
         if (raw.isBlank()) return raw
+        if (raw.contains("[Events]", ignoreCase = true)) return normalizeAssSubtitle(raw)
         val normalized = raw
             .replace('\u064A', '\u06CC') // Arabic Yeh -> Persian Yeh
             .replace('\u0649', '\u06CC') // Alef Maksura -> Persian Yeh
@@ -757,7 +785,7 @@ class PlayerActivity : AppCompatActivity() {
 
             val subUri = writeTempSubtitleFile(text, delayForLoad, mimeForLoad)
             runOnUiThread {
-                if (currentVideoId == idForLoad) {
+                if (!isFinishing && !isDestroyed && currentVideoId == idForLoad) {
                     rawSubtitleText = text
                     loadCurrentMedia(subUri)
                 }
@@ -769,7 +797,11 @@ class PlayerActivity : AppCompatActivity() {
         if (raw.isNullOrBlank()) return null
         return try {
             val shifted = SubtitleShifter.shift(raw, offsetMs)
-            val ext = if (mime == "text/vtt") "vtt" else "srt"
+            val ext = when (mime) {
+                "text/vtt" -> "vtt"
+                "text/x-ssa" -> "ass"
+                else -> "srt"
+            }
             val file = File(applicationContext.cacheDir, "localcast_active_sub.$ext")
             file.writeText(shifted, StandardCharsets.UTF_8)
             tempSubtitleFile = file
@@ -836,18 +868,7 @@ class PlayerActivity : AppCompatActivity() {
             .setContentType(if (currentIsAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        val mediaSourceFactory = if (!currentIsAudio) {
-            val handlerAss = AssHandler(AssRenderType.OVERLAY_CANVAS)
-            assHandler = handlerAss
-            val assParserFactory = AssSubtitleParserFactory(handlerAss)
-            val extractorsFactory = DefaultExtractorsFactory()
-                .setSubtitleParserFactory(assParserFactory)
-                .withAssMkvSupport(assParserFactory, handlerAss)
-            DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-        } else {
-            assHandler = null
-            DefaultMediaSourceFactory(dataSourceFactory)
-        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
         val builtPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttrs, true)
@@ -856,22 +877,15 @@ class PlayerActivity : AppCompatActivity() {
             .build()
         player = builtPlayer
 
-        assHandler?.let { handlerAss ->
-            handlerAss.init(builtPlayer)
-            playerView.subtitleView?.let { subView ->
-                assSubtitleView?.let { old -> try { subView.removeView(old) } catch (_: Exception) {} }
-                val newAssView = AssSubtitleView(this, handlerAss)
-                assSubtitleView = newAssView
-                subView.addView(newAssView)
-            }
-        }
-
         playerView.player = builtPlayer
 
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
-                    Player.STATE_READY -> hideStatus()
+                    Player.STATE_READY -> {
+                        networkRetries = 0
+                        hideStatus()
+                    }
                     Player.STATE_BUFFERING -> showStatus("در حال بافر کردن...")
                     Player.STATE_ENDED -> onMediaEnded()
                     Player.STATE_IDLE -> {}
@@ -894,7 +908,17 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                showStatus("خطا در پخش: ${error.errorCodeName}")
+                val isNetwork = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                if (isNetwork && networkRetries < MAX_NETWORK_RETRIES) {
+                    networkRetries++
+                    showStatus("ارتباط قطع شد؛ تلاش دوباره $networkRetries از $MAX_NETWORK_RETRIES ...")
+                    handler.removeCallbacks(retryRunnable)
+                    handler.postDelayed(retryRunnable, networkRetries * 2_000L)
+                } else {
+                    showStatus("خطا در پخش: ${error.errorCodeName}\nبرای تلاش دوباره Play را بزنید")
+                }
             }
         }
         playerListener = listener
@@ -914,7 +938,7 @@ class PlayerActivity : AppCompatActivity() {
                     if (i == currentIndex) audioPos = audioTotal
                 }
             }
-            val trackBadge = if (audioTotal > 1 && audioPos > 0) "  ·  $audioPos / $audioTotal" else ""
+            val trackBadge = if (audioTotal > 1 && audioPos > 0) "  ·  \u200E$audioPos / $audioTotal\u200E" else ""
             if (parts.size == 2 && parts[1].isNotBlank()) {
                 tvMusicTitle.text = parts[1].trim()
                 tvMusicSubtitle.text = "${parts[0].trim()}$trackBadge"
@@ -929,8 +953,9 @@ class PlayerActivity : AppCompatActivity() {
             playerView.setShutterBackgroundColor(Color.TRANSPARENT)
             layoutMusicMode.visibility = View.VISIBLE
             layoutMusicMode.bringToFront()
+            songPanel?.setCurrent(currentIndex)
             btnToggleParticles.clearFocus()
-            layoutMusicMode.requestFocus()
+            if (songPanel?.isOpen != true) layoutMusicMode.requestFocus()
             tvCenterHud.bringToFront()
             tvOverlayStatus.bringToFront()
             panelNextEpisode.bringToFront()
@@ -952,6 +977,7 @@ class PlayerActivity : AppCompatActivity() {
             musicParticlesView.setPlaying(false)
             musicParticlesView.releaseVisualizer()
             layoutMusicMode.visibility = View.GONE
+            songPanel?.close()
             playerView.useController = true
         }
 
@@ -970,22 +996,40 @@ class PlayerActivity : AppCompatActivity() {
 
         val p = player ?: return
         p.setMediaItem(builder.build())
+        loadedVideoId = currentVideoId
         val savedPos = getSavedPosition(currentVideoId)
-        val watched = getSharedPreferences(PREFS_POSITIONS, MODE_PRIVATE).getBoolean("done_$currentVideoId", false)
-        if (!watched && savedPos > 10_000L && !currentIsAudio) {
+        val savedDur = getSharedPreferences(PREFS_POSITIONS, MODE_PRIVATE).getLong("dur_$currentVideoId", 0L)
+        val nearEnd = savedDur > 0L && savedPos >= (savedDur * 0.92).toLong()
+        if (!nearEnd && savedPos > 10_000L && !currentIsAudio) {
             p.seekTo(savedPos)
             showHud("ادامه از محل قبلی")
         }
 
         p.prepare()
-        p.playWhenReady = true
+        p.playWhenReady = currentIsAudio || !isInBackground
         showStatus("در حال آماده‌سازی $currentTitle ...")
         handler.removeCallbacks(savePositionRunnable)
         handler.postDelayed(savePositionRunnable, SAVE_INTERVAL_MS)
     }
 
+    private fun playOrRestart(p: Player) {
+        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
+        if (p.playbackState == Player.STATE_IDLE && p.playerError != null) {
+            handler.removeCallbacks(retryRunnable)
+            networkRetries = 0
+            p.prepare()
+        }
+        p.play()
+    }
+
     private fun onMediaEnded() {
         markWatched(currentVideoId)
+        if (currentIsAudio) {
+            val nextSong = (currentIndex + 1 until queueIds.size)
+                .firstOrNull { it < queueIsAudio.size && queueIsAudio[it] }
+            if (nextSong != null) playQueueIndex(nextSong) else showStatus("پخش به پایان رسید")
+            return
+        }
         val nextIdx = currentIndex + 1
         if (nextIdx in queueIds.indices) {
             tvNextTitle.text = queueTitles.getOrElse(nextIdx) { "قسمت بعدی" }
@@ -1073,7 +1117,7 @@ class PlayerActivity : AppCompatActivity() {
         when {
             cmd == "toggle" -> {
                 if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
-                else { p.play(); showHud("▶ ادامه") }
+                else if (currentIsAudio || !isInBackground) { playOrRestart(p); showHud("▶ ادامه") }
             }
             cmd == "seek_fwd" -> {
                 p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
@@ -1346,6 +1390,16 @@ class PlayerActivity : AppCompatActivity() {
                 return true
             }
 
+            val panel = songPanel
+            if (panel != null && panel.isOpen) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_BACK -> { panel.close(); return true }
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> return true
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> return super.dispatchKeyEvent(event)
+                }
+            }
+
             val p = player
             if (p != null) {
                 when (event.keyCode) {
@@ -1363,6 +1417,11 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (currentIsAudio) {
+                            if (!pbMusicProgress.isFocused) {
+                                val songs = songPanel ?: SongPanel(this) { playQueueIndex(it) }.also { songPanel = it }
+                                songs.open(queueIds, queueTitles, queueIsAudio, currentIndex, serverAddress)
+                                return true
+                            }
                             p.seekTo((p.currentPosition + SEEK_STEP_MS).coerceAtLeast(0L))
                             showHud("۱۰ ثانیه جلو ⏩")
                             return true
@@ -1412,7 +1471,8 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         if (currentIsAudio) {
-                            btnToggleParticles.requestFocus()
+                            if (pbMusicProgress.isFocused) layoutMusicMode.requestFocus()
+                            else btnToggleParticles.requestFocus()
                             return true
                         }
                         if (!playerView.isControllerFullyVisible) {
@@ -1426,6 +1486,10 @@ class PlayerActivity : AppCompatActivity() {
                             layoutMusicMode.requestFocus()
                             return true
                         }
+                        if (currentIsAudio) {
+                            pbMusicProgress.requestFocus()
+                            return true
+                        }
                         if (!currentIsAudio && !playerView.isControllerFullyVisible) {
                             playerView.showController()
                             return true
@@ -1437,7 +1501,7 @@ class PlayerActivity : AppCompatActivity() {
                                 return super.dispatchKeyEvent(event)
                             }
                             if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
-                            else { p.play(); showHud("▶ ادامه") }
+                            else { playOrRestart(p); showHud("▶ ادامه") }
                             return true
                         }
                         if (!playerView.isControllerFullyVisible) {
@@ -1447,7 +1511,7 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                         if (p.isPlaying) { p.pause(); showHud("⏸ توقف") }
-                        else { p.play(); showHud("▶ ادامه") }
+                        else { playOrRestart(p); showHud("▶ ادامه") }
                         if (!currentIsAudio) playerView.showController()
                         return true
                     }
@@ -1539,25 +1603,20 @@ class PlayerActivity : AppCompatActivity() {
     private fun applyMusicAmbientColors(dominantColor: Int, accentColor: Int) {
         val bgHsv = FloatArray(3)
         Color.colorToHSV(dominantColor, bgHsv)
-        bgHsv[1] = (bgHsv[1] * 1.15f).coerceIn(0f, 0.88f)
-        // Keep background rich and cinematic so white text & progress bar stay crisp on bright covers
-        bgHsv[2] = bgHsv[2].coerceIn(0.32f, 0.56f)
-        val richBase = Color.HSVToColor(bgHsv)
+        bgHsv[1] = (bgHsv[1] * 1.45f).coerceIn(0f, 1f)
+        bgHsv[2] = bgHsv[2].coerceIn(0.55f, 0.82f)
+        var richBase = Color.HSVToColor(bgHsv)
+        // Very light hues (yellow, cyan) are darkened so white text stays readable
+        while (ColorUtils.calculateLuminance(richBase) > 0.22 && bgHsv[2] > 0.3f) {
+            bgHsv[2] -= 0.04f
+            richBase = Color.HSVToColor(bgHsv)
+        }
 
-        val darkCorner = Color.rgb(
-            (Color.red(richBase) * 0.92f).toInt().coerceIn(0, 255),
-            (Color.green(richBase) * 0.92f).toInt().coerceIn(0, 255),
-            (Color.blue(richBase) * 0.92f).toInt().coerceIn(0, 255)
-        )
-        val midTone = Color.rgb(
-            (Color.red(richBase) * 0.48f + 12f).toInt().coerceIn(0, 255),
-            (Color.green(richBase) * 0.48f + 12f).toInt().coerceIn(0, 255),
-            (Color.blue(richBase) * 0.48f + 16f).toInt().coerceIn(0, 255)
-        )
-        val deepCharcoal = Color.parseColor("#14141A")
+        val midTone = ColorUtils.blendARGB(richBase, Color.BLACK, 0.6f)
+        val deepBlack = Color.parseColor("#050507")
         val grad = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(darkCorner, midTone, deepCharcoal)
+            intArrayOf(richBase, midTone, deepBlack)
         )
         musicBgGradient.background = grad
 
@@ -1566,17 +1625,7 @@ class PlayerActivity : AppCompatActivity() {
         val acR = Color.red(accentColor)
         val acG = Color.green(accentColor)
         val acB = Color.blue(accentColor)
-        val glowDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            gradientType = GradientDrawable.RADIAL_GRADIENT
-            gradientRadius = 215f * d
-            colors = intArrayOf(
-                Color.argb(215, acR, acG, acB),
-                Color.argb(95, acR, acG, acB),
-                Color.argb(0, acR, acG, acB)
-            )
-        }
-        musicCoverGlow.background = glowDrawable
+        musicCoverGlow.background = CoverGlowDrawable(accentColor, d)
 
         val rimWidthPx = (3.4f * d).toInt().coerceAtLeast(4)
         val rimStrokeColor = Color.argb(242, acR, acG, acB)
@@ -1731,7 +1780,14 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
 
-            val loaded = bmp ?: return@Thread
+            val loaded = bmp ?: run {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && ivMusicCoverArt.tag == mediaId) {
+                        applyMusicAmbientColors(Color.parseColor("#7F1D1D"), Color.parseColor("#F43F5E"))
+                    }
+                }
+                return@Thread
+            }
             val (dom, acc) = extractCoverColors(loaded)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && ivMusicCoverArt.tag == mediaId) {
@@ -1754,16 +1810,17 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun saveCurrentPosition() {
         val p = player ?: return
-        if (currentVideoId == "default") return
+        val id = loadedVideoId ?: return
+        if (id == "default") return
         val pos = p.currentPosition
         val dur = p.duration
         if (pos > 10_000L) {
             val editor = getSharedPreferences(PREFS_POSITIONS, MODE_PRIVATE).edit()
-            editor.putLong(currentVideoId, pos)
+            editor.putLong(id, pos)
             if (dur > 0L) {
-                editor.putLong("dur_$currentVideoId", dur)
+                editor.putLong("dur_$id", dur)
                 if (pos >= (dur * 0.92).toLong()) {
-                    editor.putBoolean("done_$currentVideoId", true)
+                    editor.putBoolean("done_$id", true)
                 }
             }
             editor.apply()
@@ -1814,6 +1871,17 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isInBackground = false
+    }
+
+    override fun onStop() {
+        isInBackground = true
+        if (!currentIsAudio) player?.pause()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         pollingActive.set(false)
         handler.removeCallbacks(savePositionRunnable)
@@ -1822,11 +1890,15 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(musicProgressRunnable)
         handler.removeCallbacks(musicChromeHideRunnable)
         handler.removeCallbacks(sleepStopRunnable)
+        handler.removeCallbacks(retryRunnable)
+        songPanel?.release()
         musicParticlesView.releaseVisualizer()
         saveCurrentPosition()
         super.onDestroy()
         val activePlayer = player
         val keepAudioAlive = currentIsAudio && activePlayer != null &&
+            activePlayer.playbackState != Player.STATE_ENDED &&
+            activePlayer.playbackState != Player.STATE_IDLE &&
             (try { activePlayer.isPlaying || activePlayer.playWhenReady } catch (_: Exception) { false })
         if (keepAudioAlive && activePlayer != null) {
             playerListener?.let { try { activePlayer.removeListener(it) } catch (_: Exception) {} }
@@ -1865,11 +1937,6 @@ class PlayerActivity : AppCompatActivity() {
             equalizer = null
             playerListener?.let { l -> try { player?.removeListener(l) } catch (_: Exception) {} }
             playerListener = null
-            assSubtitleView?.let { av ->
-                try { playerView.subtitleView?.removeView(av) } catch (_: Exception) {}
-            }
-            assSubtitleView = null
-            assHandler = null
             playerView.player = null
             player?.release()
             player = null

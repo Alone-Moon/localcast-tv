@@ -180,9 +180,13 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if (tvDrawerLayout.isDrawerOpen(GravityCompat.START)) {
                     tvDrawerLayout.closeDrawer(GravityCompat.START)
+                } else if (rvTvPlaylist.hasFocus()) {
+                    rvTvPlaylist.scrollToPosition(0)
+                    btnHeroPlay.requestFocus()
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
                 }
             }
         })
@@ -680,7 +684,15 @@ class MainActivity : AppCompatActivity() {
         val filtered = getFilteredItems()
         val label = if (selectedFolder == "همه") "لیست پخش دریافتی" else "پوشه $selectedFolder"
         tvPlaylistHeading.text = "$label (${filtered.size})"
+        val focusedPos = rvTvPlaylist.focusedChild?.let { rvTvPlaylist.getChildAdapterPosition(it) } ?: -1
         adapter.update(filtered, currentServerAddress)
+        if (focusedPos >= 0 && filtered.isNotEmpty()) {
+            val pos = focusedPos.coerceAtMost(filtered.lastIndex)
+            rvTvPlaylist.scrollToPosition(pos)
+            rvTvPlaylist.post { rvTvPlaylist.findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus() }
+        } else if (focusedPos >= 0) {
+            btnOpenFoldersModal.requestFocus()
+        }
         if (filtered.isEmpty()) {
             cardWaiting.visibility = View.VISIBLE
             rvTvPlaylist.visibility = View.GONE
@@ -744,6 +756,9 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 isFetchingPlaylist = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!success && !silent) {
+                    android.widget.Toast.makeText(this, "اتصال برقرار نشد؛ آدرس و وای‌فای گوشی را بررسی کنید", android.widget.Toast.LENGTH_LONG).show()
+                }
                 if (success) {
                     currentServerAddress = clean
                     tvStatusPill.text = "متصل"

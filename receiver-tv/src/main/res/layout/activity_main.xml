@@ -107,7 +107,7 @@
                     android:paddingHorizontal="12dp"
                     android:text="■ توقف موزیک"
                     android:textColor="#F8FAFC"
-                    android:textSize="11.5sp"
+                    android:textSize="13sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -169,7 +169,7 @@
                         android:paddingVertical="4dp"
                         android:text="همه پوشه‌ها"
                         android:textColor="@color/tv_text_secondary"
-                        android:textSize="11sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -306,7 +306,7 @@
                     android:layout_height="wrap_content"
                     android:text="کنترل: ◀ ▶ ▲ ▼ جابه‌جایی · OK پخش · ☰ منو"
                     android:textColor="@color/tv_text_muted"
-                    android:textSize="11sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <!-- Waiting Card -->
@@ -485,7 +485,7 @@
                     android:text="IP تلویزیون: —"
                     android:textColor="@color/tv_text_muted"
                     android:textDirection="ltr"
-                    android:textSize="11sp" />
+                    android:textSize="13sp" />
 
                 <TextView
                     android:id="@+id/tvConnectHint"
@@ -494,7 +494,7 @@
                     android:layout_marginTop="8dp"
                     android:text="گوشی را با هات‌اسپات (وای‌فای) به تلویزیون متصل کنید و دکمه «شروع سرور» را بزنید."
                     android:textColor="@color/tv_text_muted"
-                    android:textSize="11sp" />
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <!-- Rolling Cache Panel -->
@@ -536,7 +536,7 @@
                         android:paddingHorizontal="2dp"
                         android:text="0"
                         android:textColor="@color/tv_text_primary"
-                        android:textSize="11.5sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -550,7 +550,7 @@
                         android:paddingHorizontal="2dp"
                         android:text="100"
                         android:textColor="@color/tv_text_primary"
-                        android:textSize="11.5sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -564,7 +564,7 @@
                         android:paddingHorizontal="2dp"
                         android:text="200"
                         android:textColor="@color/tv_text_primary"
-                        android:textSize="11.5sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -578,7 +578,7 @@
                         android:paddingHorizontal="2dp"
                         android:text="300"
                         android:textColor="@color/tv_text_primary"
-                        android:textSize="11.5sp"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>

@@ -58,6 +58,8 @@
             android:layout_height="match_parent"
             android:layout_marginBottom="48dp"
             android:gravity="center_vertical"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:layoutDirection="ltr"
             android:orientation="horizontal"
             android:paddingHorizontal="56dp">
@@ -70,10 +72,10 @@
 
                 <View
                     android:id="@+id/musicCoverGlow"
-                    android:layout_width="310dp"
-                    android:layout_height="310dp"
+                    android:layout_width="380dp"
+                    android:layout_height="380dp"
                     android:layout_gravity="center"
-                    android:alpha="0.85" />
+                    android:alpha="0.9" />
 
                 <FrameLayout
                     android:id="@+id/musicCoverCard"
