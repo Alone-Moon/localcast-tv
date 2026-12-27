@@ -27,14 +27,21 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        // How long the current phone may stay silent before another one is accepted
+        const val SERVER_STALE_MS = 12_000L
+    }
 
     private lateinit var tvDrawerLayout: DrawerLayout
     private lateinit var tvMainFrame: FrameLayout
@@ -50,7 +57,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStopBgAudio: Button
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var vpnCallback: android.net.ConnectivityManager.NetworkCallback? = null
-    private val homeRemotePolling = AtomicBoolean(false)
+    private val homePollGeneration = AtomicInteger(0)
+    private var lastServerOkMs = -SERVER_STALE_MS
     private var lastPlaylistSignature: String = ""
     private val autoRefreshRunnable = object : Runnable {
         override fun run() {
@@ -82,7 +90,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvConnectHint: TextView
     private lateinit var panelCache: LinearLayout
     private lateinit var tvCacheSelected: TextView
-    private lateinit var btnTvToggleTheme: Button
 
     // Playlist views
     private lateinit var tvPlaylistHeading: TextView
@@ -106,17 +113,20 @@ class MainActivity : AppCompatActivity() {
     private val listening = AtomicBoolean(false)
     private var udpSocket: DatagramSocket? = null
     private var isFetchingPlaylist = false
+    private var approvalHintShown = false
     private val heroThumbExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TvIdentity.init(this)
         setContentView(R.layout.activity_main)
 
         bindViews()
+        addSubtitleEngineSwitch()
 
         val prefs = getSharedPreferences("localcast_tv", MODE_PRIVATE)
         selectedCacheMb = prefs.getInt("cache_mb", 100)
-        isLightTheme = prefs.getBoolean("is_light_theme", false)
+        isLightTheme = false // the TV app is dark only
         val gatewayIp = getHotspotGatewayIp()
         val lastAddr = prefs.getString("last_address", "") ?: ""
         val initialAddr = if (lastAddr.isNotBlank()) lastAddr else if (gatewayIp != null) "$gatewayIp:8080" else "192.168.43.1:8080"
@@ -137,7 +147,6 @@ class MainActivity : AppCompatActivity() {
         heroArtCard.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         heroArtCard.clipToOutline = true
         attachFocusZoom(heroArtCard, 1.03f)
-        attachFocusZoom(btnTvToggleTheme, 1.03f)
         attachFocusZoom(btnAutoGateway, 1.04f)
         attachFocusZoom(btnLoadPlaylist, 1.04f)
 
@@ -214,11 +223,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnTvToggleTheme.setOnClickListener {
-            isLightTheme = !isLightTheme
-            getSharedPreferences("localcast_tv", MODE_PRIVATE).edit().putBoolean("is_light_theme", isLightTheme).apply()
-            applyTheme()
-        }
 
         btnAutoGateway.setOnClickListener {
             val gw = getHotspotGatewayIp()
@@ -226,6 +230,7 @@ class MainActivity : AppCompatActivity() {
                 val addr = "$gw:8080"
                 etManualAddress.setText(addr)
                 currentServerAddress = addr
+                lastServerOkMs = android.os.SystemClock.elapsedRealtime()
                 fetchPlaylist(addr)
             } else {
                 Toast.makeText(this, "دروازه شبکه پیدا نشد؛ IP را از گوشی وارد کنید", Toast.LENGTH_SHORT).show()
@@ -240,6 +245,7 @@ class MainActivity : AppCompatActivity() {
             }
             val addr = if (raw.contains(":")) raw else "$raw:8080"
             currentServerAddress = addr
+            lastServerOkMs = android.os.SystemClock.elapsedRealtime()
             getSharedPreferences("localcast_tv", MODE_PRIVATE).edit().putString("last_address", addr).apply()
             fetchPlaylist(addr)
             tvDrawerLayout.closeDrawer(GravityCompat.START)
@@ -282,7 +288,6 @@ class MainActivity : AppCompatActivity() {
         tvConnectHint = findViewById(R.id.tvConnectHint)
         panelCache = findViewById(R.id.panelCache)
         tvCacheSelected = findViewById(R.id.tvCacheSelected)
-        btnTvToggleTheme = findViewById(R.id.btnTvToggleTheme)
 
         tvPlaylistHeading = findViewById(R.id.tvPlaylistHeading)
         tvBottomHint = findViewById(R.id.tvBottomHint)
@@ -358,9 +363,6 @@ class MainActivity : AppCompatActivity() {
             btn.setBackgroundResource(chipBg)
             btn.setTextColor(textPrimary)
         }
-        btnTvToggleTheme.text = if (isLightTheme) "تغییر به تم تیره" else "تغییر به تم روشن"
-        btnTvToggleTheme.setBackgroundResource(chipBg)
-        btnTvToggleTheme.setTextColor(textPrimary)
 
         tvPlaylistHeading.setTextColor(textPrimary)
         tvBottomHint.setTextColor(textMuted)
@@ -459,7 +461,7 @@ class MainActivity : AppCompatActivity() {
             heroThumbExecutor.execute {
                 var conn: HttpURLConnection? = null
                 try {
-                    conn = (URL(thumbUrl).openConnection() as HttpURLConnection).apply {
+                    conn = (TvIdentity.open(thumbUrl) as HttpURLConnection).apply {
                         connectTimeout = 2500
                         readTimeout = 2500
                     }
@@ -521,6 +523,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Back from the player: give the same phone time to answer before switching
+        if (lastServerOkMs > 0L) lastServerOkMs = android.os.SystemClock.elapsedRealtime()
         updateVpnBanner()
         startDiscoveryListener()
         adapter.notifyDataSetChanged()
@@ -532,14 +536,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startHomeRemotePoller() {
-        if (!homeRemotePolling.compareAndSet(false, true)) return
+        val generation = homePollGeneration.incrementAndGet()
         Thread {
-            while (homeRemotePolling.get()) {
+            while (generation == homePollGeneration.get()) {
                 val addr = currentServerAddress
-                if (addr.isNotBlank()) {
+                // Background music polls for itself; two readers would steal each other's commands
+                if (addr.isNotBlank() && !TvBackgroundAudio.hasSession) {
                     var conn: HttpURLConnection? = null
                     try {
-                        conn = (URL("http://$addr/remote/poll").openConnection() as HttpURLConnection).apply {
+                        conn = (TvIdentity.open("http://$addr/remote/poll") as HttpURLConnection).apply {
                             connectTimeout = 2000
                             readTimeout = 2000
                         }
@@ -562,18 +567,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleHomeRemoteCommand(cmd: String) {
         if (isFinishing || isDestroyed) return
         when {
-            cmd.startsWith("play_item:") -> {
-                val id = cmd.removePrefix("play_item:")
-                val list = getFilteredItems()
-                var idx = list.indexOfFirst { it.id == id }
-                if (idx >= 0) {
-                    openPlayerAtIndex(currentServerAddress, list, idx)
-                } else {
-                    val allSorted = allItems.sortedWith { x, y -> naturalCompare(x.title, y.title) }
-                    idx = allSorted.indexOfFirst { it.id == id }
-                    if (idx >= 0) openPlayerAtIndex(currentServerAddress, allSorted, idx)
-                }
-            }
+            cmd.startsWith("play_item:") -> playItemById(cmd.removePrefix("play_item:"))
             cmd == "stop_exit" || cmd == "stop_bg" -> {
                 TvBackgroundAudio.stopAndRelease()
                 updateBgAudioUi()
@@ -593,8 +587,57 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun playItemById(id: String) {
+        val list = getFilteredItems()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            openPlayerAtIndex(currentServerAddress, list, idx)
+            return
+        }
+        val allSorted = allItems.sortedWith { x, y -> naturalCompare(x.title, y.title) }
+        val allIdx = allSorted.indexOfFirst { it.id == id }
+        if (allIdx >= 0) {
+            openPlayerAtIndex(currentServerAddress, allSorted, allIdx)
+            return
+        }
+        // Just added on the phone, so the list here has not caught up yet
+        val address = currentServerAddress
+        Thread {
+            val fresh = TvPlaylistSource.fetchSorted(address) ?: return@Thread
+            val freshIdx = fresh.indexOfFirst { it.id == id }
+            if (freshIdx >= 0) runOnUiThread {
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                    openPlayerAtIndex(address, fresh, freshIdx)
+                }
+            }
+        }.start()
+    }
+
+    /** Lets the viewer fall back to the plain renderer if libass misbehaves on this TV. */
+    private fun addSubtitleEngineSwitch() {
+        val drawer = findViewById<android.view.ViewGroup>(R.id.tvDrawerContainer)
+        val content = drawer.getChildAt(0) as? android.widget.LinearLayout ?: return
+        val prefs = getSharedPreferences("localcast_tv", MODE_PRIVATE)
+        val button = Button(this)
+        button.isAllCaps = false
+        fun showState() {
+            button.text = if (prefs.getBoolean("libass", true)) "زیرنویس پیشرفته (ASS): روشن" else "زیرنویس پیشرفته (ASS): خاموش"
+        }
+        button.setOnClickListener {
+            prefs.edit().putBoolean("libass", !prefs.getBoolean("libass", true)).apply()
+            showState()
+        }
+        showState()
+        val params = android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        params.topMargin = (16 * resources.displayMetrics.density).toInt()
+        content.addView(button, params)
+    }
+
     private fun updateBgAudioUi() {
-        val active = TvBackgroundAudio.isActive()
+        val active = TvBackgroundAudio.hasSession
         btnStopBgAudio.visibility = if (active) View.VISIBLE else View.GONE
         if (active) {
             val raw = TvBackgroundAudio.getTitle()
@@ -609,6 +652,7 @@ class MainActivity : AppCompatActivity() {
         registerVpnCallback()
         updateVpnBanner()
         TvBackgroundAudio.onStateChanged = { updateBgAudioUi() }
+        TvBackgroundAudio.onPlayItem = { id -> playItemById(id) }
         updateBgAudioUi()
         mainHandler.removeCallbacks(autoRefreshRunnable)
         mainHandler.postDelayed(autoRefreshRunnable, 1500L)
@@ -616,15 +660,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        homeRemotePolling.set(false)
+        homePollGeneration.incrementAndGet()
         unregisterVpnCallback()
         TvBackgroundAudio.onStateChanged = null
+        TvBackgroundAudio.onPlayItem = null
         mainHandler.removeCallbacks(autoRefreshRunnable)
         super.onPause()
     }
 
     override fun onDestroy() {
-        homeRemotePolling.set(false)
+        homePollGeneration.incrementAndGet()
         mainHandler.removeCallbacks(autoRefreshRunnable)
         super.onDestroy()
         adapter.shutdown()
@@ -658,22 +703,7 @@ class MainActivity : AppCompatActivity() {
         else "کش چرخشی: $selectedCacheMb MB (حذف خودکار بخش دیده‌شده)"
     }
 
-    private val naturalRegex = Regex("(\\d+)|(\\D+)")
-
-    private fun naturalCompare(a: String, b: String): Int {
-        val partsA = naturalRegex.findAll(a.lowercase(Locale.ROOT)).map { it.value }.toList()
-        val partsB = naturalRegex.findAll(b.lowercase(Locale.ROOT)).map { it.value }.toList()
-        val len = minOf(partsA.size, partsB.size)
-        for (i in 0 until len) {
-            val pa = partsA[i]
-            val pb = partsB[i]
-            val na = pa.toLongOrNull()
-            val nb = pb.toLongOrNull()
-            val cmp = if (na != null && nb != null) na.compareTo(nb) else pa.compareTo(pb)
-            if (cmp != 0) return cmp
-        }
-        return partsA.size.compareTo(partsB.size)
-    }
+    private fun naturalCompare(a: String, b: String): Int = TvPlaylistSource.naturalCompare(a, b)
 
     private fun getFilteredItems(): List<TvMediaItem> {
         val list = if (selectedFolder == "همه") allItems else allItems.filter { it.folder == selectedFolder }
@@ -711,9 +741,10 @@ class MainActivity : AppCompatActivity() {
             val loaded = mutableListOf<TvMediaItem>()
             val loadedFolders = linkedSetOf<String>()
             var success = false
+            var needsApproval = false
             var conn: HttpURLConnection? = null
             try {
-                conn = (URL("http://$clean/playlist").openConnection() as HttpURLConnection).apply {
+                conn = (TvIdentity.open("http://$clean/playlist") as HttpURLConnection).apply {
                     connectTimeout = 4000
                     readTimeout = 4000
                 }
@@ -730,24 +761,14 @@ class MainActivity : AppCompatActivity() {
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
                             val obj = arr.optJSONObject(i) ?: continue
-                            val folderName = obj.optString("folder", "عمومی").ifBlank { "عمومی" }
-                            loadedFolders.add(folderName)
-                            loaded.add(
-                                TvMediaItem(
-                                    obj.optString("id"),
-                                    obj.optString("title", "Media"),
-                                    obj.optLong("size", 0L),
-                                    obj.optBoolean("isAudio", false),
-                                    folderName,
-                                    obj.optBoolean("hasSubtitle", false),
-                                    obj.optString("subtitleMimeType", "application/x-subrip"),
-                                    obj.optBoolean("active", false)
-                                )
-                            )
+                            val item = TvPlaylistSource.parseItem(obj)
+                            loadedFolders.add(item.folder)
+                            loaded.add(item)
                         }
                     }
                     success = true
                 }
+                needsApproval = conn.responseCode == 403
             } catch (_: Exception) {
             } finally {
                 try { conn?.disconnect() } catch (_: Exception) {}
@@ -756,11 +777,24 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 isFetchingPlaylist = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                if (needsApproval) {
+                    // The phone is answering, so stay with it; the auto refresh tries again
+                    currentServerAddress = clean
+                    lastServerOkMs = android.os.SystemClock.elapsedRealtime()
+                    tvStatusPill.text = "منتظر اجازه روی گوشی"
+                    if (!approvalHintShown) {
+                        approvalHintShown = true
+                        android.widget.Toast.makeText(this, "روی گوشی دکمه «اجازه» را بزنید", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    return@runOnUiThread
+                }
+                if (success) approvalHintShown = false
                 if (!success && !silent) {
                     android.widget.Toast.makeText(this, "اتصال برقرار نشد؛ آدرس و وای‌فای گوشی را بررسی کنید", android.widget.Toast.LENGTH_LONG).show()
                 }
                 if (success) {
                     currentServerAddress = clean
+                    lastServerOkMs = android.os.SystemClock.elapsedRealtime()
                     tvStatusPill.text = "متصل"
                     val sig = loaded.sortedWith { x, y -> naturalCompare(x.title, y.title) }
                         .joinToString("|") { "${it.id}:${it.title}:${it.sizeBytes}:${it.folder}:${it.hasSubtitle}" }
@@ -807,28 +841,42 @@ class MainActivity : AppCompatActivity() {
         if (!listening.compareAndSet(false, true)) return
         Thread {
             try {
-                udpSocket = DatagramSocket(45454).apply { reuseAddress = true; broadcast = true }
+                val socket = DatagramSocket(null)
+                socket.reuseAddress = true
+                socket.broadcast = true
+                socket.bind(InetSocketAddress(45454))
+                udpSocket = socket
                 val buffer = ByteArray(4096)
                 while (listening.get()) {
                     val packet = DatagramPacket(buffer, buffer.size)
-                    udpSocket?.receive(packet) ?: break
-                    val text = String(packet.data, 0, packet.length, StandardCharsets.UTF_8)
-                    val json = JSONObject(text)
-                    if (json.optString("service") != "localcast") continue
-                    val rawIp = json.optString("ip")
-                    val ip = if (rawIp.isNotBlank()) rawIp else (packet.address.hostAddress ?: continue)
-                    val port = json.optInt("port", 8080)
-                    val addr = "$ip:$port"
-                    runOnUiThread {
-                        if (addr != currentServerAddress || rvTvPlaylist.visibility != View.VISIBLE) {
-                            currentServerAddress = addr
-                            etManualAddress.setText(addr)
-                            fetchPlaylist(addr)
-                        }
-                    }
+                    socket.receive(packet)
+                    // One bad packet must not end discovery
+                    try {
+                        val json = JSONObject(String(packet.data, 0, packet.length, StandardCharsets.UTF_8))
+                        if (json.optString("service") != "localcast") continue
+                        val ip = json.optString("ip").ifBlank { packet.address.hostAddress ?: "" }
+                        if (ip.isBlank()) continue
+                        val addr = "$ip:${json.optInt("port", 8080)}"
+                        runOnUiThread { onServerDiscovered(addr) }
+                    } catch (_: Exception) {}
                 }
+                socket.close()
             } catch (_: Exception) {}
         }.start()
+    }
+
+    private fun onServerDiscovered(addr: String) {
+        if (isFinishing || isDestroyed) return
+        if (addr != currentServerAddress) {
+            // Stay with a phone that still answers, so a second sender cannot take over
+            val silentFor = android.os.SystemClock.elapsedRealtime() - lastServerOkMs
+            if (isFetchingPlaylist || silentFor < SERVER_STALE_MS) return
+        } else if (rvTvPlaylist.visibility == View.VISIBLE) {
+            return
+        }
+        currentServerAddress = addr
+        etManualAddress.setText(addr)
+        fetchPlaylist(addr)
     }
 
     private fun stopDiscoveryListener() {

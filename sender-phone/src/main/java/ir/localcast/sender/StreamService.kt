@@ -35,6 +35,8 @@ class StreamService : Service() {
         const val DISCOVERY_PORT = 45454
         private const val CHANNEL_ID = "localcast_stream_min_v2"
         private const val NOTIF_ID = 1001
+        private const val PAIR_CHANNEL_ID = "localcast_pairing"
+        const val PAIR_NOTIF_ID = 1002
 
         @Volatile
         var isRunning: Boolean = false
@@ -84,6 +86,9 @@ class StreamService : Service() {
         acquireLocks()
         startForeground(NOTIF_ID, buildNotification("سرور روی $address فعال است"))
 
+        PairingStore.resetSession()
+        PairingStore.onRequest = { name -> showPairingNotification(name) }
+
         server = StreamingServer(
             context = applicationContext,
             port = HTTP_PORT,
@@ -93,7 +98,13 @@ class StreamService : Service() {
                     broadcastStatus()
                 }
             }
-        ).also { it.start() }
+        )
+        if (server?.start() != true) {
+            android.widget.Toast.makeText(this, "سرور روشن نشد؛ پورت $HTTP_PORT در دسترس نیست", android.widget.Toast.LENGTH_LONG).show()
+            stopEverything()
+            stopSelf()
+            return
+        }
 
         startUdpDiscovery()
         broadcastStatus()
@@ -145,6 +156,8 @@ class StreamService : Service() {
     private fun stopEverything() {
         isRunning = false
         isStreamingActive = false
+        PairingStore.onRequest = null
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(PAIR_NOTIF_ID)
         try {
             broadcaster?.shutdownNow()
             broadcaster = null
@@ -175,12 +188,8 @@ class StreamService : Service() {
         }
 
         val wm = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-        } else {
-            WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        }
-        wifiLock = wm.createWifiLock(mode, "LocalCast::StreamWifiLock").apply {
+        // LOW_LATENCY only works with the screen on; Android 14+ maps HIGH_PERF to it anyway
+        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LocalCast::StreamWifiLock").apply {
             setReferenceCounted(false)
             acquire()
         }
@@ -213,6 +222,9 @@ class StreamService : Service() {
                 setSound(null, null)
             }
             nm.createNotificationChannel(channel)
+            nm.createNotificationChannel(
+                NotificationChannel(PAIR_CHANNEL_ID, "درخواست اتصال تلویزیون", NotificationManager.IMPORTANCE_HIGH)
+            )
         }
     }
 
@@ -240,6 +252,25 @@ class StreamService : Service() {
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "توقف", pendingStop)
             .build()
+    }
+
+    private fun showPairingNotification(name: String) {
+        val open = PendingIntent.getActivity(
+            this, 2,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification = NotificationCompat.Builder(this, PAIR_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("درخواست اتصال تلویزیون")
+            .setContentText("«$name» — برای تأیید لمس کنید")
+            .setContentIntent(open)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        try {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(PAIR_NOTIF_ID, notification)
+        } catch (_: Exception) {}
     }
 
     override fun onDestroy() {

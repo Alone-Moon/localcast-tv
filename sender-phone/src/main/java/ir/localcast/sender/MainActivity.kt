@@ -163,14 +163,16 @@ class MainActivity : AppCompatActivity() {
         val topContainer = findViewById<View>(R.id.topContainer)
         bottomBarWrap = findViewById(R.id.bottomBarWrap)
         drawerContent = findViewById(R.id.drawerContent)
+        addPairingSettings()
         val baseTopPad = topContainer.paddingTop
         val baseBottomPad = bottomBarWrap.paddingBottom
         val baseDrawerTop = drawerContent.paddingTop
+        val baseDrawerBottom = drawerContent.paddingBottom
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             topContainer.setPadding(topContainer.paddingLeft, baseTopPad + bars.top, topContainer.paddingRight, topContainer.paddingBottom)
             bottomBarWrap.setPadding(bottomBarWrap.paddingLeft, bottomBarWrap.paddingTop, bottomBarWrap.paddingRight, baseBottomPad + bars.bottom)
-            drawerContent.setPadding(drawerContent.paddingLeft, baseDrawerTop + bars.top, drawerContent.paddingRight, drawerContent.paddingBottom + bars.bottom)
+            drawerContent.setPadding(drawerContent.paddingLeft, baseDrawerTop + bars.top, drawerContent.paddingRight, baseDrawerBottom + bars.bottom)
             insets
         }
 
@@ -427,6 +429,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         refreshDisplayedIp()
+        guideHandler.post(guideTick)
         val filter = IntentFilter(StreamService.ACTION_STATUS_UPDATE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -438,6 +441,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        guideHandler.removeCallbacks(guideTick)
         try { unregisterReceiver(statusReceiver) } catch (_: Exception) {}
     }
 
@@ -615,7 +619,7 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("افزودن") { _, _ ->
                 val name = input.text.toString().trim()
-                if (name.isNotBlank() && !folders.contains(name)) {
+                if (name.isNotBlank() && name != "همه" && !folders.contains(name)) {
                     folders.add(name)
                     PlaylistStore.saveFolders(this, folders)
                     selectedFolderFilter = name
@@ -645,7 +649,7 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("ذخیره") { _, _ ->
                 val newName = input.text.toString().trim()
-                if (newName.isBlank()) return@setPositiveButton
+                if (newName.isBlank() || newName == "همه") return@setPositiveButton
                 if (newName != oldName && folders.contains(newName)) {
                     Toast.makeText(this, "این نام قبلاً وجود دارد", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
@@ -712,6 +716,10 @@ class MainActivity : AppCompatActivity() {
     private fun showRemoteDialog() {
         if (!isServerRunning) {
             Toast.makeText(this, "ابتدا سرور را روشن کنید", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!RemoteCommandBus.isTvConnected()) {
+            Toast.makeText(this, "تلویزیون وصل نیست؛ برنامه را روی تلویزیون باز کنید", Toast.LENGTH_LONG).show()
             return
         }
         val d = resources.displayMetrics.density
@@ -816,7 +824,7 @@ class MainActivity : AppCompatActivity() {
                 if (playlist.isEmpty()) {
                     Toast.makeText(this@MainActivity, "لیست پخش خالی است", Toast.LENGTH_SHORT).show()
                 } else {
-                    val titles = playlist.map { (if (it.isAudio) "♪ " else "▸ ") + it.title }.toTypedArray()
+                    val titles = playlist.map { (if (it.isAudio) "♪ " else "▸ ") + it.displayTitle() }.toTypedArray()
                     AlertDialog.Builder(this@MainActivity, dialogTheme())
                         .setTitle("پخش روی تلویزیون")
                         .setItems(titles) { _, which ->
@@ -1258,6 +1266,26 @@ class MainActivity : AppCompatActivity() {
         val statusTick = object : Runnable {
             override fun run() {
                 if (RemoteCommandBus.isStatusFresh()) {
+                    (transportRow.getChildAt(2) as Button).text = if (RemoteCommandBus.isStatusPlaying()) "⏸" else "▶"
+                    val st = RemoteCommandBus.statusSettings.split(",").mapNotNull { it.toLongOrNull() }
+                    if (st.size == 11) {
+                        fun at(i: Int, size: Int) = st[i].toInt().coerceIn(0, size - 1)
+                        spdI = at(0, speedLabels.size); aspI = at(1, aspectLabels.size); slpI = at(2, sleepLabels.size)
+                        localEqIdx = at(3, eqLabels.size); fIdx = at(4, fontLabels.size); sIdx = at(5, sizeLabels.size)
+                        cIdx = at(6, colorLabels.size); pIdx = at(7, posLabels.size); localSubBgIdx = at(8, subBgLabels.size)
+                        bOn = st[9] == 1L; dMs = st[10]
+                        (toolsRow.getChildAt(0) as Button).text = "سرعت: ${speedLabels[spdI]}"
+                        (toolsRow.getChildAt(2) as Button).text = sleepLabels[slpI]
+                        btnAspect.text = "کادر: ${aspectLabels[aspI]}"
+                        btnEq.text = "اکولایزر: ${eqLabels[localEqIdx]}"
+                        btnSubFontR.text = "فونت: ${fontLabels[fIdx]}"
+                        btnSubSizeR.text = "اندازه: ${sizeLabels[sIdx]}"
+                        btnSubColorR.text = "رنگ: ${colorLabels[cIdx]}"
+                        btnSubPosR.text = "موقعیت: ${posLabels[pIdx]}"
+                        btnSubBgR.text = "پس‌زمینه: ${subBgLabels[localSubBgIdx]}"
+                        btnSubBoldR.text = if (bOn) "ضخامت: پررنگ" else "ضخامت: معمولی"
+                        btnDelayZero.text = String.format(Locale.US, "زمان: %+.1fs", dMs / 1000.0)
+                    }
                     val t = RemoteCommandBus.getStatusTitle()
                     if (t.isNotBlank()) tvLiveNow.text = t
                     val isAudNow = RemoteCommandBus.isStatusIsAudio()
@@ -1501,7 +1529,8 @@ class MainActivity : AppCompatActivity() {
             rvPlaylist.visibility = View.VISIBLE
         }
         val active = playlist.firstOrNull { it.id == activeId } ?: playlist.firstOrNull()
-        tvActiveName.text = active?.title ?: "فایلی انتخاب نشده"
+        tvEmptyTitle.text = if (playlist.isEmpty()) "هنوز فایلی اضافه نکرده‌اید" else "این پوشه خالی است"
+        tvActiveName.text = active?.displayTitle() ?: "فایلی انتخاب نشده"
         adapter.updateData(filtered, activeId)
     }
 
@@ -1515,7 +1544,80 @@ class MainActivity : AppCompatActivity() {
         startService(intent)
     }
 
+    private val guideHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val guideTick = object : Runnable {
+        override fun run() {
+            updateGuide()
+            askPairingIfNeeded()
+            guideHandler.postDelayed(this, 2000L)
+        }
+    }
+
+    private var pairingDialog: AlertDialog? = null
+
+    private fun askPairingIfNeeded() {
+        if (isFinishing || pairingDialog?.isShowing == true) return
+        val request = PairingStore.nextPending() ?: return
+        val notifications = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val dialog = AlertDialog.Builder(this, dialogTheme())
+            .setTitle("اتصال تلویزیون")
+            .setMessage("«${request.name}» می‌خواهد به فایل‌های لیست دسترسی داشته باشد. اجازه می‌دهید؟")
+            .setCancelable(false)
+            .setPositiveButton("اجازه") { _, _ ->
+                PairingStore.approve(this, request)
+                notifications.cancel(StreamService.PAIR_NOTIF_ID)
+            }
+            .setNegativeButton("رد") { _, _ ->
+                PairingStore.deny(request)
+                notifications.cancel(StreamService.PAIR_NOTIF_ID)
+            }
+            .show()
+        styleFolderDialog(dialog)
+        pairingDialog = dialog
+    }
+
+    private fun addPairingSettings() {
+        val gray = Color.parseColor("#8E8E93")
+        val top = (20 * resources.displayMetrics.density).toInt()
+        val toggle = androidx.appcompat.widget.SwitchCompat(this).apply {
+            text = "اجازه گرفتن برای تلویزیون جدید"
+            textSize = 13f
+            setTextColor(gray)
+            isChecked = PairingStore.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked -> PairingStore.setEnabled(this@MainActivity, checked) }
+        }
+        val forget = TextView(this).apply {
+            text = "فراموش کردن تلویزیون‌های تأییدشده"
+            textSize = 12f
+            setTextColor(gray)
+            setPadding(0, top / 2, 0, top / 2)
+            setOnClickListener {
+                PairingStore.forgetAll(this@MainActivity)
+                android.widget.Toast.makeText(this@MainActivity, "فهرست تلویزیون‌ها پاک شد", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        val full = LinearLayout.LayoutParams.MATCH_PARENT
+        val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+        drawerContent.addView(toggle, LinearLayout.LayoutParams(full, wrap).apply { topMargin = top })
+        drawerContent.addView(forget, LinearLayout.LayoutParams(full, wrap))
+    }
+
+    private fun updateGuide() {
+        val card = findViewById<TextView>(R.id.tvMainGuide)
+        card.setBackgroundResource(if (isLightTheme) R.drawable.bg_glass_card_light else R.drawable.bg_glass_card)
+        card.setTextColor(Color.parseColor(if (isLightTheme) "#111113" else "#F4F4F5"))
+        val addr = tvServerAddress.text
+        card.text = when {
+            !isServerRunning -> "۱) گوشی و تلویزیون را به یک وای‌فای وصل کنید\n۲) «شروع سرور» را بزنید\n۳) برنامه LocalCast TV را در تلویزیون باز کنید"
+            RemoteCommandBus.isTvConnected() -> "● تلویزیون متصل است  ·  \u200E$addr"
+            else -> "○ منتظر تلویزیون…\nآدرس: \u200E$addr  (برای کپی لمس کنید)"
+        }
+        card.setOnClickListener { if (isServerRunning) btnCopyIp.performClick() }
+    }
+
     private fun updateServerUi(running: Boolean, streamingActive: Boolean) {
+        isServerRunning = running
+        updateGuide()
         if (running) {
             viewStatusDot.setBackgroundResource(R.drawable.bg_dot_green)
             pillStatus.setBackgroundResource(R.drawable.bg_pill_live)

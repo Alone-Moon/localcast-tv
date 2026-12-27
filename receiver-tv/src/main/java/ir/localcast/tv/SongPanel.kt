@@ -83,7 +83,7 @@ class SongPanel(private val activity: Activity, private val onPick: (Int) -> Uni
         val url = "http://$server/thumb?id=$id"
         executor.execute {
             try {
-                val conn = URL(url).openConnection()
+                val conn = TvIdentity.open(url)
                 conn.connectTimeout = 3000
                 conn.readTimeout = 4000
                 val opts = BitmapFactory.Options().apply { inSampleSize = 2 }

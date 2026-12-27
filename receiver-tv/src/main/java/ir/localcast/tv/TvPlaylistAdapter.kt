@@ -307,7 +307,7 @@ class TvPlaylistAdapter(
     private fun downloadAndCacheBitmap(context: Context, id: String, urlStr: String): Bitmap? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            conn = (TvIdentity.open(urlStr) as HttpURLConnection).apply {
                 connectTimeout = 4000
                 readTimeout = 4000
             }

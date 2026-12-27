@@ -34,6 +34,14 @@ jobs:
         run: |
           gradle :sender-phone:assembleDebug :receiver-tv:assembleDebug --no-daemon
 
+      - name: List subtitle library classes (only when the build fails)
+        if: failure()
+        run: |
+          find ~/.gradle -name 'ass-*.aar' | while read -r aar; do
+            echo "== $aar"
+            unzip -p "$aar" classes.jar > /tmp/classes.jar && unzip -Z1 /tmp/classes.jar | grep '\.class$' | grep -v '\$'
+          done
+
       - name: Upload Phone Sender APK
         uses: actions/upload-artifact@v4
         with:

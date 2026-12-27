@@ -39,7 +39,7 @@ public final class MediaEntry {
 
     public JSONObject toPublicJson(boolean isActive) {
         try {
-            return new JSONObject().put("id", id).put("videoId", id).put("title", title)
+            return new JSONObject().put("id", id).put("videoId", id).put("title", displayTitle())
                     .put("mimeType", mimeType).put("size", sizeBytes).put("isAudio", isAudio)
                     .put("folder", blank(folder) ? GENERAL : folder)
                     .put("hasSubtitle", !blank(subtitleUri))
@@ -47,6 +47,22 @@ public final class MediaEntry {
                     .put("subtitleMimeType", resolveSubtitleMime())
                     .put("active", isActive);
         } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    /** File name made readable; the stored title stays unchanged. */
+    public String displayTitle() {
+        String t = title;
+        int dot = t.lastIndexOf('.');
+        if (dot > 0 && t.length() - dot <= 5) t = t.substring(0, dot);
+        if (isAudio && t.startsWith("audio-")) t = t.substring(6);
+        if (t.indexOf(' ') < 0) t = t.replace('-', ' ').replace('_', ' ');
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            out.append(i == 0 || t.charAt(i - 1) == ' ' ? Character.toUpperCase(c) : c);
+        }
+        String result = out.toString().trim();
+        return result.isEmpty() ? title : result;
     }
 
     public String resolveSubtitleMime() {

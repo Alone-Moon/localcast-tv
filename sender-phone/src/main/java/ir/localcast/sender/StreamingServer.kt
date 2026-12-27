@@ -37,17 +37,26 @@ class StreamingServer(
         return last > 0L && (System.currentTimeMillis() - last) <= windowMs
     }
 
-    fun start() {
-        if (!running.compareAndSet(false, true)) return
+    fun start(): Boolean {
+        if (!running.compareAndSet(false, true)) return true
+        try {
+            serverSocket = ServerSocket().apply {
+                reuseAddress = true
+                bind(java.net.InetSocketAddress(port))
+            }
+        } catch (_: Exception) {
+            running.set(false)
+            return false
+        }
         executor.execute {
             try {
-                serverSocket = ServerSocket(port).apply { reuseAddress = true }
                 while (running.get()) {
                     val socket = try { serverSocket?.accept() ?: break } catch (_: Exception) { break }
                     executor.execute { handleClient(socket) }
                 }
             } catch (_: Exception) {}
         }
+        return true
     }
 
     fun stop() {
@@ -85,6 +94,16 @@ class StreamingServer(
                 }
 
                 val out = BufferedOutputStream(s.getOutputStream(), 128 * 1024)
+                val tvName = try {
+                    URLDecoder.decode(headers["x-localcast-name"] ?: "TV", "UTF-8").take(40)
+                } catch (_: Exception) {
+                    "TV"
+                }
+                if (!PairingStore.check(context, headers["x-localcast-token"], tvName)) {
+                    sendSimpleError(out, 403, "Forbidden")
+                    out.flush()
+                    return
+                }
                 when (path) {
                     "/playlist" -> sendPlaylist(out)
                     "/status" -> sendStatus(out, requestedId)
@@ -161,6 +180,7 @@ class StreamingServer(
         val audioTracks = q["audioTracks"] ?: RemoteCommandBus.getStatusAudioTracks()
         val subTracks = q["subTracks"] ?: RemoteCommandBus.getStatusSubTracks()
         RemoteCommandBus.updateStatus(title, pos, dur, playing, particles, isAudio, audioTracks, subTracks)
+        RemoteCommandBus.statusSettings = q["st"] ?: ""
         val body = """{"ok":true}""".toByteArray(StandardCharsets.UTF_8)
         val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
         out.write(resp.toByteArray(StandardCharsets.US_ASCII))

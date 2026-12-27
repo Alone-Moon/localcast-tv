@@ -110,7 +110,7 @@ class PlaylistAdapter(
             }
         }
 
-        holder.tvTitle.text = item.title
+        holder.tvTitle.text = item.displayTitle()
         val typeLabel = if (item.isAudio) "موزیک" else "ویدیو"
         val activePrefix = if (isActive) "فعال · " else ""
         holder.tvMeta.text = "$activePrefix${formatSize(item.sizeBytes)} · $typeLabel"

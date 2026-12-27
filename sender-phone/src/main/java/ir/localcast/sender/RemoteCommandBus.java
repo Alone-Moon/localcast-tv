@@ -15,12 +15,19 @@ public final class RemoteCommandBus {
     private static volatile String statusSubTracks = "[]";
     private static volatile long statusUpdatedAt = 0L;
 
+    private static volatile long lastPollAt = 0L;
+    public static volatile String statusSettings = "";
+
+    public static boolean isTvConnected() { return System.currentTimeMillis() - lastPollAt < 6000L; }
+
     public static void push(String cmd) {
+        // Never queue commands for a TV that is not there; they would all run later
+        if (!isTvConnected()) { QUEUE.clear(); return; }
         if (QUEUE.size() > 16) QUEUE.poll();
         QUEUE.offer(cmd);
     }
 
-    public static String poll() { return QUEUE.poll(); }
+    public static String poll() { lastPollAt = System.currentTimeMillis(); return QUEUE.poll(); }
 
     public static void updateStatus(String title, long posMs, long durMs, boolean playing) {
         updateStatus(title, posMs, durMs, playing, statusParticles);

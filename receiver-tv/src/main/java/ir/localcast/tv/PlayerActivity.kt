@@ -32,16 +32,26 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.factory.AssRenderersFactory
+import io.github.peerless2012.ass.media.kt.withAssMkvSupport
+import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
+import io.github.peerless2012.ass.media.type.AssRenderType
+import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -70,6 +80,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val MAX_NETWORK_RETRIES = 5
         private const val RAM_BUFFER_BYTES = 24 * 1024 * 1024
         private const val SAVE_INTERVAL_MS = 5_000L
+        // Longer than the gap between two polled phone commands
+        private const val SUB_DELAY_DEBOUNCE_MS = 2_000L
         private const val PREFS_POSITIONS = "localcast_positions"
         private const val PREFS_UI = "localcast_tv"
 
@@ -141,6 +153,8 @@ class PlayerActivity : AppCompatActivity() {
     private var playerListener: Player.Listener? = null
     private var equalizer: android.media.audiofx.Equalizer? = null
     private var simpleCache: SimpleCache? = null
+    private var assOverlay: AssSubtitleView? = null
+    private val libassEnabled by lazy { getSharedPreferences(PREFS_UI, MODE_PRIVATE).getBoolean("libass", true) }
     private var streamCacheDir: File? = null
 
     private var serverAddress: String = ""
@@ -186,6 +200,9 @@ class PlayerActivity : AppCompatActivity() {
     }
     private var subDelayMs: Long = 0L
     private var lastAppliedDelayMs: Long = 0L
+    private val subDelayReloadRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && subDelayMs != lastAppliedDelayMs) applyShiftedSubtitleReload()
+    }
     private var eqPresetIndex: Int = 0
     private var selectedAudioTrackIdx: Int = 0
     private var selectedTextTrackIdx: Int = -1 // -1 = auto, -2 = off
@@ -251,6 +268,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TvIdentity.init(this)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         TvBackgroundAudio.stopAndRelease()
         setContentView(R.layout.activity_player)
@@ -378,7 +396,9 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(retryRunnable)
         networkRetries = 0
         handler.removeCallbacks(countdownRunnable)
+        handler.removeCallbacks(subDelayReloadRunnable)
         panelNextEpisode.visibility = View.GONE
+        rawSubtitleText = null // never shift the previous item's subtitle onto this one
 
         currentIndex = index
         currentVideoId = queueIds[index]
@@ -400,7 +420,9 @@ class PlayerActivity : AppCompatActivity() {
             showStatus("در حال بارگذاری زیرنویس...")
             downloadSubtitleAndLoad()
         } else {
-            rawSubtitleText = null
+            // A clean playlist also resets the clock libass renders against
+            player?.stop()
+            player?.clearMediaItems()
             loadCurrentMedia(null)
         }
     }
@@ -769,24 +791,26 @@ class PlayerActivity : AppCompatActivity() {
     private fun downloadSubtitleAndLoad() {
         val idForLoad = currentVideoId
         val mimeForLoad = currentSubMime
-        val delayForLoad = subDelayMs
         Thread {
             var text: String? = null
             try {
-                val conn = (URL("http://$serverAddress/subtitle?id=$idForLoad").openConnection() as HttpURLConnection).apply {
+                val conn = (TvIdentity.open("http://$serverAddress/subtitle?id=$idForLoad") as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 5000
                 }
                 if (conn.responseCode == 200) {
-                    text = normalizePersianSubtitle(decodeSubtitleBytes(conn.inputStream.readBytes()))
+                    val decoded = decodeSubtitleBytes(conn.inputStream.readBytes())
+                    text = if (libassEnabled && mimeForLoad == "text/x-ssa") decoded else normalizePersianSubtitle(decoded)
                 }
                 conn.disconnect()
             } catch (_: Exception) {}
 
-            val subUri = writeTempSubtitleFile(text, delayForLoad, mimeForLoad)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && currentVideoId == idForLoad) {
                     rawSubtitleText = text
+                    // Written here so a slow, older download can never overwrite the file
+                    val subUri = writeTempSubtitleFile(text, subDelayMs, mimeForLoad)
+                    lastAppliedDelayMs = subDelayMs
                     loadCurrentMedia(subUri)
                 }
             }
@@ -844,11 +868,12 @@ class PlayerActivity : AppCompatActivity() {
             .build()
 
         val httpFactory = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(TvIdentity.headers())
             .setConnectTimeoutMs(8_000)
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
 
-        val dataSourceFactory = if (currentCacheMb > 0) {
+        val networkFactory = if (currentCacheMb > 0) {
             streamCacheDir = File(applicationContext.cacheDir, "localcast_stream_cache")
             try { streamCacheDir?.deleteRecursively() } catch (_: Exception) {}
             streamCacheDir?.mkdirs()
@@ -862,20 +887,48 @@ class PlayerActivity : AppCompatActivity() {
                 .setUpstreamDataSourceFactory(httpFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         } else httpFactory
+        // DefaultDataSource reads the local subtitle copy (file://) and sends http to the factory above
+        val dataSourceFactory = DefaultDataSource.Factory(this, networkFactory)
 
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(if (currentIsAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        var mediaSourceFactory: MediaSource.Factory = DefaultMediaSourceFactory(dataSourceFactory)
+        var renderersFactory: RenderersFactory = DefaultRenderersFactory(this)
+        var ass: AssHandler? = null
+        if (libassEnabled) {
+            try {
+                val renderType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    AssRenderType.OVERLAY_OPEN_GL
+                } else {
+                    AssRenderType.OVERLAY_CANVAS
+                }
+                val created = AssHandler(renderType)
+                val parsers = AssSubtitleParserFactory(created)
+                val extractors = DefaultExtractorsFactory().withAssMkvSupport(parsers, created)
+                mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractors)
+                    .setSubtitleParserFactory(parsers)
+                renderersFactory = AssRenderersFactory(created, renderersFactory)
+                ass = created
+            } catch (_: Throwable) {
+                // No libass on this device: keep the plain subtitle renderer
+            }
+        }
 
-        val builtPlayer = ExoPlayer.Builder(this)
+        val builtPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttrs, true)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
         player = builtPlayer
+        ass?.let { handler ->
+            handler.init(builtPlayer)
+            val overlay = AssSubtitleView(this, handler)
+            playerView.subtitleView?.addView(overlay)
+            assOverlay = overlay
+        }
 
         playerView.player = builtPlayer
 
@@ -1048,7 +1101,7 @@ class PlayerActivity : AppCompatActivity() {
         Thread {
             while (pollingActive.get()) {
                 try {
-                    val conn = (URL("http://$serverAddress/remote/poll").openConnection() as HttpURLConnection).apply {
+                    val conn = (TvIdentity.open("http://$serverAddress/remote/poll") as HttpURLConnection).apply {
                         connectTimeout = 2000
                         readTimeout = 2000
                     }
@@ -1099,8 +1152,8 @@ class PlayerActivity : AppCompatActivity() {
             val encTitle = java.net.URLEncoder.encode(title, "UTF-8")
             val encAudio = java.net.URLEncoder.encode(audioTracksJson, "UTF-8")
             val encSub = java.net.URLEncoder.encode(subTracksJson, "UTF-8")
-            val urlStr = "http://$serverAddress/remote/status?title=$encTitle&pos=$pos&dur=$dur&playing=${if (playing) "1" else "0"}&particles=${if (musicParticlesEnabled) "1" else "0"}&isAudio=${if (currentIsAudio) "1" else "0"}&audioTracks=$encAudio&subTracks=$encSub"
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            val urlStr = "http://$serverAddress/remote/status?title=$encTitle&pos=$pos&dur=$dur&playing=${if (playing) "1" else "0"}&particles=${if (musicParticlesEnabled) "1" else "0"}&isAudio=${if (currentIsAudio) "1" else "0"}&audioTracks=$encAudio&subTracks=$encSub&st=$playbackSpeedIdx,$aspectModeIdx,$sleepIdx,$eqPresetIndex,$fontIdx,$sizeIdx,$colorIdx,$posIdx,$bgIdx,${if (subBold) 1 else 0},$subDelayMs"
+            conn = (TvIdentity.open(urlStr) as HttpURLConnection).apply {
                 connectTimeout = 1500
                 readTimeout = 1500
             }
@@ -1132,7 +1185,7 @@ class PlayerActivity : AppCompatActivity() {
             cmd.startsWith("play_item:") -> {
                 val id = cmd.removePrefix("play_item:")
                 val idx = queueIds.indexOf(id)
-                if (idx >= 0) playQueueIndex(idx)
+                if (idx >= 0) playQueueIndex(idx) else reloadQueueAndPlay(id)
             }
             cmd == "eq:cycle" -> {
                 cycleEqualizerPreset()
@@ -1198,24 +1251,9 @@ class PlayerActivity : AppCompatActivity() {
                 saveSubPrefs(); applySubtitleStyle(); updateSubtitleSettingsLabels()
                 showHud(if (subBold) "ضخامت زیرنویس: پررنگ" else "ضخامت زیرنویس: معمولی")
             }
-            cmd == "sub_delay:-500" -> {
-                subDelayMs -= 500L
-                updateSubtitleSettingsLabels()
-                applyShiftedSubtitleReload()
-                showHud(String.format(Locale.US, "زمان زیرنویس: %+.1fs", subDelayMs / 1000.0))
-            }
-            cmd == "sub_delay:+500" -> {
-                subDelayMs += 500L
-                updateSubtitleSettingsLabels()
-                applyShiftedSubtitleReload()
-                showHud(String.format(Locale.US, "زمان زیرنویس: %+.1fs", subDelayMs / 1000.0))
-            }
-            cmd == "sub_delay:0" -> {
-                subDelayMs = 0L
-                updateSubtitleSettingsLabels()
-                applyShiftedSubtitleReload()
-                showHud("زمان زیرنویس: 0.0s")
-            }
+            cmd == "sub_delay:-500" -> changeSubDelayFromPhone(subDelayMs - 500L)
+            cmd == "sub_delay:+500" -> changeSubDelayFromPhone(subDelayMs + 500L)
+            cmd == "sub_delay:0" -> changeSubDelayFromPhone(0L)
             cmd == "sub_reset" -> {
                 resetSubtitleSettings()
             }
@@ -1292,6 +1330,37 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // Several quick taps on the phone end in one video reload, not one per tap
+    private fun changeSubDelayFromPhone(newDelayMs: Long) {
+        subDelayMs = newDelayMs
+        updateSubtitleSettingsLabels()
+        showHud(String.format(Locale.US, "زمان زیرنویس: %+.1fs", subDelayMs / 1000.0))
+        handler.removeCallbacks(subDelayReloadRunnable)
+        handler.postDelayed(subDelayReloadRunnable, SUB_DELAY_DEBOUNCE_MS)
+    }
+
+    /** The phone picked something outside this queue: another folder, or a newly added file. */
+    private fun reloadQueueAndPlay(id: String) {
+        Thread {
+            val items = TvPlaylistSource.fetchSorted(serverAddress)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val idx = items?.indexOfFirst { it.id == id } ?: -1
+                if (items == null || idx < 0) {
+                    showHud("این فایل از گوشی دریافت نشد")
+                    return@runOnUiThread
+                }
+                songPanel?.close()
+                queueIds = ArrayList(items.map { it.id })
+                queueTitles = ArrayList(items.map { it.title })
+                queueIsAudio = items.map { it.isAudio }.toBooleanArray()
+                queueHasSub = items.map { it.hasSubtitle }.toBooleanArray()
+                queueSubMime = ArrayList(items.map { it.subtitleMimeType })
+                playQueueIndex(idx)
+            }
+        }.start()
     }
 
     private fun updateTopBadge() {
@@ -1641,7 +1710,9 @@ class PlayerActivity : AppCompatActivity() {
         musicCoverCard.elevation = 18f * d
         val rimOverlay = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 14f * d
+            // The stroke is centred half a width inside the edge, so its radius must shrink by the
+            // same amount for the outer corner to match the clipped cover
+            cornerRadius = 14f * d - rimWidthPx / 2f
             setColor(Color.TRANSPARENT)
             setStroke(rimWidthPx, rimStrokeColor)
         }
@@ -1766,7 +1837,7 @@ class PlayerActivity : AppCompatActivity() {
             if (bmp == null && serverAddress.isNotBlank()) {
                 var conn: HttpURLConnection? = null
                 try {
-                    conn = (URL("http://$serverAddress/thumb?id=$mediaId").openConnection() as HttpURLConnection).apply {
+                    conn = (TvIdentity.open("http://$serverAddress/thumb?id=$mediaId") as HttpURLConnection).apply {
                         connectTimeout = 3500
                         readTimeout = 3500
                     }
@@ -1891,6 +1962,9 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(musicChromeHideRunnable)
         handler.removeCallbacks(sleepStopRunnable)
         handler.removeCallbacks(retryRunnable)
+        handler.removeCallbacks(subDelayReloadRunnable)
+        assOverlay?.let { playerView.subtitleView?.removeView(it) }
+        assOverlay = null
         songPanel?.release()
         musicParticlesView.releaseVisualizer()
         saveCurrentPosition()
@@ -1917,6 +1991,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             TvBackgroundAudio.handoff(
                 applicationContext,
+                serverAddress,
                 activePlayer,
                 equalizer,
                 simpleCache,
