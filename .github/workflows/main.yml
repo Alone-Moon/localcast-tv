@@ -30,6 +30,16 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Generate valid debug keystore
+        run: |
+          rm -f localcast-debug.keystore
+          keytool -genkeypair -v \
+            -keystore localcast-debug.keystore \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Build Phone Sender & TV Receiver APKs
         run: |
           gradle :sender-phone:assembleDebug :receiver-tv:assembleDebug --no-daemon
@@ -50,6 +60,9 @@ jobs:
 
       - name: Upload Android TV Receiver APK
         uses: actions/upload-artifact@v4
+        with:
+          name: localcast-receiver-tv-debug
+          path: receiver-tv/build/outputs/apk/debug/receiver-tv-debug.apk
         with:
           name: localcast-receiver-tv-debug
           path: receiver-tv/build/outputs/apk/debug/receiver-tv-debug.apk
