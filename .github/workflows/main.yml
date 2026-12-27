@@ -63,6 +63,3 @@ jobs:
         with:
           name: localcast-receiver-tv-debug
           path: receiver-tv/build/outputs/apk/debug/receiver-tv-debug.apk
-        with:
-          name: localcast-receiver-tv-debug
-          path: receiver-tv/build/outputs/apk/debug/receiver-tv-debug.apk
