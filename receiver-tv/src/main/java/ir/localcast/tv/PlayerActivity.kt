@@ -905,6 +905,7 @@ class PlayerActivity : AppCompatActivity() {
                 } else {
                     AssRenderType.OVERLAY_CANVAS
                 }
+                AssFonts.install(applicationContext)
                 val created = AssHandler(renderType)
                 val parsers = AssSubtitleParserFactory(created)
                 val extractors = DefaultExtractorsFactory().withAssMkvSupport(parsers, created)
