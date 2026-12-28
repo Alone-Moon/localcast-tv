@@ -107,6 +107,15 @@ class StreamingServer(
                 when (path) {
                     "/playlist" -> sendPlaylist(out)
                     "/status" -> sendStatus(out, requestedId)
+                    "/delete" -> {
+                        // Removes the entry from the shared list only; the file stays on the phone
+                        val all = PlaylistStore.loadItems(context)
+                        if (all.removeAll { it.id == requestedId }) {
+                            PlaylistStore.saveItems(context, all)
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { ShareActivity.onImported?.invoke() }
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        } else sendSimpleError(out, 404, "Not Found")
+                    }
                     "/thumb" -> sendThumbnail(out, requestedId)
                     "/remote/poll" -> sendRemotePoll(out)
                     "/remote/status" -> receiveRemoteStatus(out, queryParams)

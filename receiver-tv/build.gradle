@@ -65,13 +65,11 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.drawerlayout:drawerlayout:1.2.0")
-    implementation("androidx.media3:media3-exoplayer:1.8.0")
-    implementation("androidx.media3:media3-ui:1.8.0")
-    implementation("androidx.media3:media3-datasource:1.8.0")
-    implementation("androidx.media3:media3-database:1.8.0")
-    implementation("androidx.media3:media3-extractor:1.8.0")
-    // libass: full ASS/SSA rendering. This release is built against Media3 1.8.0, keep the two in step.
-    implementation("io.github.peerless2012:ass-media:0.4.0-beta01")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-datasource:1.5.1")
+    implementation("androidx.media3:media3-database:1.5.1")
+    implementation("androidx.media3:media3-extractor:1.5.1")
 }
 
 def ks = rootProject.file('localcast-release.jks')

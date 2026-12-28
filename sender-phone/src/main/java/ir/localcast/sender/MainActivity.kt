@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -100,7 +101,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: PlaylistAdapter
     private val playlist = mutableListOf<MediaEntry>()
     private val folders = mutableListOf<String>()
-    private var selectedFolderFilter: String = "همه"
+    private var currentDir: String = "" // "" is the top level, nested folders are "A/B"
     private var activeId: String? = null
     private var pendingSubtitleTargetId: String? = null
     private var isServerRunning: Boolean = false
@@ -185,12 +186,18 @@ class MainActivity : AppCompatActivity() {
         adapter = PlaylistAdapter(
             items = mutableListOf(),
             activeId = null,
-            onSelect = { entry ->
+            onSelect = select@{ entry ->
+                if (entry.mimeType == "folder") { openDir(entry.id.removePrefix("dir:")); return@select }
                 activeId = entry.id
                 PlaylistStore.setActiveId(this, entry.id)
                 refreshPlaylistUi()
                 if (isServerRunning) RemoteCommandBus.push("play_item:${entry.id}")
-                Toast.makeText(this, "فعال: ${entry.title}", Toast.LENGTH_SHORT).show()
+                val message = if (isServerRunning && !RemoteCommandBus.isTvConnected()) {
+                    "تلویزیون به این گوشی وصل نیست"
+                } else {
+                    "فعال: ${entry.title}"
+                }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             },
             onPickSubtitle = { entry ->
                 pendingSubtitleTargetId = entry.id
@@ -200,12 +207,21 @@ class MainActivity : AppCompatActivity() {
                 showMoveToFolderDialog(entry)
             },
             onMore = { entry ->
-                showItemMoreDialog(entry)
+                if (entry.mimeType == "folder") showFolderMenu(entry.id.removePrefix("dir:")) else showItemMoreDialog(entry)
             }
         )
 
         rvPlaylist.layoutManager = LinearLayoutManager(this)
         rvPlaylist.adapter = adapter
+        ShareActivity.onImported = {
+            playlist.clear()
+            playlist.addAll(PlaylistStore.loadItems(this))
+            folders.clear()
+            folders.addAll(PlaylistStore.loadFolders(this))
+            if (activeId == null) activeId = playlist.firstOrNull()?.id
+            rebuildFolderChips()
+            refreshPlaylistUi()
+        }
 
         playlist.clear()
         playlist.addAll(PlaylistStore.loadItems(this))
@@ -250,7 +266,16 @@ class MainActivity : AppCompatActivity() {
             multiMediaPicker.launch(arrayOf("video/*", "audio/*"))
         }
 
-        btnNewFolder.setOnClickListener { showCreateFolderDialog() }
+        listOf<View>(tvFoldersHeader, btnNewFolder, layoutDrawerFolders).forEach { it.visibility = View.GONE }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    drawerLayout.isDrawerOpen(GravityCompat.START) -> drawerLayout.closeDrawer(GravityCompat.START)
+                    currentDir.isNotEmpty() -> openDir(parentOf(currentDir))
+                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+                }
+            }
+        })
 
         btnAddSubsBatch.setOnClickListener {
             if (playlist.isEmpty()) Toast.makeText(this, "اول حداقل یک ویدیو اضافه کنید", Toast.LENGTH_SHORT).show()
@@ -509,208 +534,107 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun rebuildDrawerFolders() {
-        layoutDrawerFolders.removeAllViews()
-        val density = resources.displayMetrics.density
-        val padH = (10 * density).toInt()
-        val padV = (8 * density).toInt()
-        val btnSize = (30 * density).toInt()
+    private fun rebuildDrawerFolders() {}
 
-        for (idx in folders.indices) {
-            val name = folders[idx]
-            val isProtected = (name == DEFAULT_FOLDER)
-            val count = playlist.count { it.folder == name }
+    private fun parentOf(path: String) = path.substringBeforeLast('/', "")
+    private fun leafOf(path: String) = path.substringAfterLast('/')
+    private fun pathLabel(path: String) = if (path.isEmpty()) "خانه" else "خانه / " + path.replace("/", " / ")
 
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(if (isLightTheme) R.drawable.bg_glass_card_light else R.drawable.bg_glass_card)
-                setPadding(padH, padV, padH, padV)
-            }
-            val rowLp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            rowLp.bottomMargin = (7 * density).toInt()
-
-            val icon = ImageView(this).apply {
-                setImageResource(if (isProtected) R.drawable.ic_lock else R.drawable.ic_folder)
-                setColorFilter(Color.parseColor(if (isLightTheme) "#5A5A64" else "#9B9BA4"))
-            }
-            row.addView(icon, LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt()))
-
-            val label = TextView(this).apply {
-                text = "$name  ($count)"
-                textSize = 13f
-                setTextColor(Color.parseColor(if (isLightTheme) "#111113" else "#F4F4F5"))
-                setPadding((8 * density).toInt(), 0, (4 * density).toInt(), 0)
-            }
-            row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-            val btnUp = ImageButton(this).apply {
-                setImageResource(R.drawable.ic_arrow_up)
-                setBackgroundColor(Color.TRANSPARENT)
-                alpha = if (idx == 0) 0.25f else 1f
-                isEnabled = idx > 0
-                setOnClickListener {
-                    if (idx > 0) {
-                        val tmp = folders[idx - 1]
-                        folders[idx - 1] = folders[idx]
-                        folders[idx] = tmp
-                        PlaylistStore.saveFolders(this@MainActivity, folders)
-                        rebuildDrawerFolders()
-                        rebuildFolderChips()
-                    }
-                }
-            }
-            row.addView(btnUp, LinearLayout.LayoutParams(btnSize, btnSize))
-
-            val btnDown = ImageButton(this).apply {
-                setImageResource(R.drawable.ic_arrow_down)
-                setBackgroundColor(Color.TRANSPARENT)
-                alpha = if (idx == folders.lastIndex) 0.25f else 1f
-                isEnabled = idx < folders.lastIndex
-                setOnClickListener {
-                    if (idx < folders.lastIndex) {
-                        val tmp = folders[idx + 1]
-                        folders[idx + 1] = folders[idx]
-                        folders[idx] = tmp
-                        PlaylistStore.saveFolders(this@MainActivity, folders)
-                        rebuildDrawerFolders()
-                        rebuildFolderChips()
-                    }
-                }
-            }
-            row.addView(btnDown, LinearLayout.LayoutParams(btnSize, btnSize))
-
-            if (!isProtected) {
-                val btnEdit = ImageButton(this).apply {
-                    setImageResource(R.drawable.ic_edit)
-                    setBackgroundColor(Color.TRANSPARENT)
-                    setOnClickListener { showRenameFolderDialog(name) }
-                }
-                row.addView(btnEdit, LinearLayout.LayoutParams(btnSize, btnSize))
-
-                val btnDel = ImageButton(this).apply {
-                    setImageResource(R.drawable.ic_delete)
-                    setColorFilter(Color.parseColor("#F87171"))
-                    setBackgroundColor(Color.TRANSPARENT)
-                    setOnClickListener { confirmDeleteFolder(name) }
-                }
-                row.addView(btnDel, LinearLayout.LayoutParams(btnSize, btnSize))
-            }
-
-            layoutDrawerFolders.addView(row, rowLp)
-        }
+    private fun openDir(path: String) {
+        currentDir = path
+        rebuildFolderChips()
+        refreshPlaylistUi()
+        rvPlaylist.scrollToPosition(0)
     }
+
+    /** Moves a folder with everything below it; an empty target means the top level. */
+    private fun relocate(old: String, new: String) {
+        fun map(f: String) = when {
+            f == old -> new
+            f.startsWith("$old/") -> if (new.isEmpty()) f.substring(old.length + 1) else new + f.substring(old.length)
+            else -> f
+        }
+        val mapped = folders.map { map(it) }.filter { it.isNotEmpty() }.distinct()
+        folders.clear()
+        folders.addAll(mapped)
+        for (i in playlist.indices) playlist[i] = playlist[i].withFolder(map(playlist[i].folder))
+        if (currentDir == old || currentDir.startsWith("$old/")) currentDir = map(currentDir)
+        saveAndRefreshPlaylist()
+        rebuildFolderChips()
+    }
+
+    private fun askFolderName(title: String, initial: String, onName: (String) -> Unit) {
+        val input = android.widget.EditText(this).apply { setText(initial); setSingleLine() }
+        val dlg = AlertDialog.Builder(this, dialogTheme())
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("تأیید") { _, _ ->
+                val name = input.text.toString().replace("/", "-").trim()
+                if (name.isNotEmpty()) onName(name)
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+        styleFolderDialog(dlg)
+    }
+
+    private fun childPath(parent: String, name: String) = if (parent.isEmpty()) name else "$parent/$name"
 
     private fun showCreateFolderDialog() {
-        val input = EditText(this).apply {
-            hint = "نام پوشه جدید…"
-            setTextColor(Color.parseColor(if (isLightTheme) "#111113" else "#F4F4F5"))
-            setHintTextColor(Color.parseColor(if (isLightTheme) "#8A8A95" else "#71717A"))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor(if (isLightTheme) "#D4D4D8" else "#52525B")
-            )
-            setPadding(40, 28, 40, 28)
-        }
-        val dlg = AlertDialog.Builder(this, dialogTheme())
-            .setTitle("ساخت پوشه جدید")
-            .setView(input)
-            .setPositiveButton("افزودن") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotBlank() && name != "همه" && !folders.contains(name)) {
-                    folders.add(name)
-                    PlaylistStore.saveFolders(this, folders)
-                    selectedFolderFilter = name
-                    rebuildFolderChips()
-                    rebuildDrawerFolders()
-                    refreshPlaylistUi()
-                }
-            }
-            .setNegativeButton("انصراف", null)
-            .create()
-        dlg.show()
-        styleFolderDialog(dlg)
-    }
-
-    private fun showRenameFolderDialog(oldName: String) {
-        val input = EditText(this).apply {
-            setText(oldName)
-            setSelection(oldName.length)
-            setTextColor(Color.parseColor(if (isLightTheme) "#111113" else "#F4F4F5"))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(
-                Color.parseColor(if (isLightTheme) "#D4D4D8" else "#52525B")
-            )
-            setPadding(40, 28, 40, 28)
-        }
-        val dlg = AlertDialog.Builder(this, dialogTheme())
-            .setTitle("تغییر نام پوشه")
-            .setView(input)
-            .setPositiveButton("ذخیره") { _, _ ->
-                val newName = input.text.toString().trim()
-                if (newName.isBlank() || newName == "همه") return@setPositiveButton
-                if (newName != oldName && folders.contains(newName)) {
-                    Toast.makeText(this, "این نام قبلاً وجود دارد", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                val idx = folders.indexOf(oldName)
-                if (idx >= 0) folders[idx] = newName
-                for (i in playlist.indices) {
-                    if (playlist[i].folder == oldName) {
-                        playlist[i] = playlist[i].withFolder(newName)
-                    }
-                }
-                if (selectedFolderFilter == oldName) selectedFolderFilter = newName
+        askFolderName("پوشه جدید در ${pathLabel(currentDir)}", "") { name ->
+            val path = childPath(currentDir, name)
+            if (path in folders) {
+                Toast.makeText(this, "این پوشه از قبل وجود دارد", Toast.LENGTH_SHORT).show()
+            } else {
+                folders.add(path)
                 saveAndRefreshPlaylist()
-                rebuildFolderChips()
-                rebuildDrawerFolders()
-                Toast.makeText(this, "نام پوشه ویرایش شد", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("انصراف", null)
-            .create()
-        dlg.show()
-        styleFolderDialog(dlg)
+        }
     }
 
-    private fun confirmDeleteFolder(name: String) {
-        val dlg = AlertDialog.Builder(this, dialogTheme())
-            .setTitle("حذف پوشه «$name»؟")
-            .setMessage("تمام فایل‌های داخل این پوشه به پوشه «$DEFAULT_FOLDER» منتقل می‌شوند.")
-            .setPositiveButton("حذف") { _, _ ->
-                folders.remove(name)
-                for (i in playlist.indices) {
-                    if (playlist[i].folder == name) {
-                        playlist[i] = playlist[i].withFolder(DEFAULT_FOLDER)
-                    }
-                }
-                if (selectedFolderFilter == name) selectedFolderFilter = "همه"
-                saveAndRefreshPlaylist()
-                rebuildFolderChips()
-                rebuildDrawerFolders()
-                Toast.makeText(this, "پوشه حذف شد", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("انصراف", null)
-            .create()
-        dlg.show()
-        styleFolderDialog(dlg, isDestructive = true)
-    }
-
-    private fun showMoveToFolderDialog(entry: MediaEntry) {
-        val arr = folders.toTypedArray()
-        if (arr.isEmpty()) return
+    private fun showFolderMenu(path: String) {
         AlertDialog.Builder(this, dialogTheme())
-            .setTitle("انتقال به پوشه")
-            .setItems(arr) { _, which ->
-                val chosen = arr[which]
-                val idx = playlist.indexOfFirst { it.id == entry.id }
-                if (idx >= 0) {
-                    playlist[idx] = playlist[idx].withFolder(chosen)
-                    saveAndRefreshPlaylist()
-                    rebuildDrawerFolders()
+            .setTitle(leafOf(path))
+            .setItems(arrayOf("تغییر نام", "انتقال پوشه", "حذف پوشه")) { _, which ->
+                when (which) {
+                    0 -> askFolderName("تغییر نام پوشه", leafOf(path)) { name ->
+                        val target = childPath(parentOf(path), name)
+                        if (target != path && target in folders) {
+                            Toast.makeText(this, "این نام تکراری است", Toast.LENGTH_SHORT).show()
+                        } else relocate(path, target)
+                    }
+                    1 -> pickFolder(folders.filter { it != path && !it.startsWith("$path/") }) { dest ->
+                        val target = childPath(dest, leafOf(path))
+                        if (target != path && target in folders) {
+                            Toast.makeText(this, "پوشه هم‌نام در مقصد هست", Toast.LENGTH_SHORT).show()
+                        } else relocate(path, target)
+                    }
+                    else -> AlertDialog.Builder(this, dialogTheme())
+                        .setTitle("حذف «${leafOf(path)}»؟")
+                        .setMessage("فایل‌ها و زیرپوشه‌ها حذف نمی‌شوند و یک سطح بالا می‌روند.")
+                        .setPositiveButton("حذف") { _, _ -> relocate(path, parentOf(path)) }
+                        .setNegativeButton("انصراف", null)
+                        .show()
                 }
             }
             .show()
+    }
+
+    private fun pickFolder(choices: List<String>, onPick: (String) -> Unit) {
+        val paths = listOf("") + choices.sorted()
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("انتقال به")
+            .setItems(paths.map { pathLabel(it) }.toTypedArray()) { _, which -> onPick(paths[which]) }
+            .show()
+    }
+
+    private fun showMoveToFolderDialog(entry: MediaEntry) {
+        pickFolder(folders) { dest ->
+            val idx = playlist.indexOfFirst { it.id == entry.id }
+            if (idx >= 0) {
+                playlist[idx] = playlist[idx].withFolder(dest)
+                saveAndRefreshPlaylist()
+            }
+        }
     }
 
     private fun showRemoteDialog() {
@@ -1360,35 +1284,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun rebuildFolderChips() {
         layoutFolderChips.removeAllViews()
-        val allNames = mutableListOf("همه")
-        allNames.addAll(folders)
         val density = resources.displayMetrics.density
-        for (name in allNames) {
-            val selected = (name == selectedFolderFilter)
-            val chip = TextView(this).apply {
-                text = name
-                textSize = 13f
-                if (isLightTheme) {
-                    setBackgroundResource(R.drawable.bg_folder_chip_light)
-                    setTextColor(if (selected) Color.WHITE else Color.parseColor("#666670"))
-                } else {
-                    setBackgroundResource(R.drawable.bg_folder_chip)
-                    setTextColor(if (selected) Color.parseColor("#09090B") else Color.parseColor("#8F8F99"))
-                }
-                setPadding((14 * density).toInt(), (7 * density).toInt(), (14 * density).toInt(), (7 * density).toInt())
+        fun chip(label: String, selected: Boolean, action: () -> Unit) {
+            val view = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setBackgroundResource(if (isLightTheme) R.drawable.bg_folder_chip_light else R.drawable.bg_folder_chip)
+                setTextColor(Color.parseColor(
+                    if (isLightTheme) { if (selected) "#FFFFFF" else "#666670" }
+                    else { if (selected) "#09090B" else "#C4C4CC" }))
+                setPadding((14 * density).toInt(), (10 * density).toInt(), (14 * density).toInt(), (10 * density).toInt())
                 isSelected = selected
-                setOnClickListener {
-                    selectedFolderFilter = name
-                    rebuildFolderChips()
-                    refreshPlaylistUi()
-                }
+                setOnClickListener { action() }
             }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             lp.marginEnd = (6 * density).toInt()
-            layoutFolderChips.addView(chip, lp)
+            layoutFolderChips.addView(view, lp)
+        }
+        chip("＋ پوشه", false) { showCreateFolderDialog() }
+        chip("خانه", currentDir.isEmpty()) { openDir("") }
+        var path = ""
+        for (part in currentDir.split("/").filter { it.isNotEmpty() }) {
+            path = childPath(path, part)
+            val target = path
+            chip("‹ $part", target == currentDir) { openDir(target) }
         }
     }
 
@@ -1451,7 +1370,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addMediaUris(uris: List<Uri>) {
-        val targetFolder = if (selectedFolderFilter == "همه") DEFAULT_FOLDER else selectedFolderFilter
+        val targetFolder = currentDir
         var added = 0
         val pendingSubUris = mutableListOf<Uri>()
         for (uri in uris) {
@@ -1482,7 +1401,7 @@ class MainActivity : AppCompatActivity() {
         if (pendingSubUris.isNotEmpty()) {
             attachSubtitlesByName(pendingSubUris)
         }
-        if (added > 0) Toast.makeText(this, "$added فایل به پوشه «$targetFolder» اضافه شد", Toast.LENGTH_SHORT).show()
+        if (added > 0) Toast.makeText(this, "$added فایل به ${pathLabel(targetFolder)} اضافه شد", Toast.LENGTH_SHORT).show()
     }
 
     private fun attachSubtitlesByName(uris: List<Uri>) {
@@ -1513,14 +1432,17 @@ class MainActivity : AppCompatActivity() {
     private fun saveAndRefreshPlaylist() {
         PlaylistStore.saveItems(this, playlist)
         PlaylistStore.saveFolders(this, folders)
+        ShareActivity.prune(this, playlist)
         refreshPlaylistUi()
     }
 
     private fun refreshPlaylistUi() {
-        val filtered = if (selectedFolderFilter == "همه") playlist
-        else playlist.filter { it.folder == selectedFolderFilter }
-
-        tvPlaylistTitle.text = "لیست پخش (${filtered.size})"
+        val subFolders = folders.filter { it.isNotEmpty() && parentOf(it) == currentDir }.map { path ->
+            val count = playlist.count { it.folder == path } + folders.count { parentOf(it) == path }
+            MediaEntry("dir:$path", count.toString(), leafOf(path), "folder", 0L, false, currentDir, null, null)
+        }
+        val filtered = subFolders + playlist.filter { it.folder == currentDir }
+        tvPlaylistTitle.text = "${if (currentDir.isEmpty()) "خانه" else leafOf(currentDir)} (${filtered.size})"
         if (filtered.isEmpty()) {
             layoutEmpty.visibility = View.VISIBLE
             rvPlaylist.visibility = View.GONE
@@ -1602,17 +1524,33 @@ class MainActivity : AppCompatActivity() {
         drawerContent.addView(forget, LinearLayout.LayoutParams(full, wrap))
     }
 
+    private var isGuideOpen = false // the steps stay folded behind the "?" button
+
     private fun updateGuide() {
         val card = findViewById<TextView>(R.id.tvMainGuide)
         card.setBackgroundResource(if (isLightTheme) R.drawable.bg_glass_card_light else R.drawable.bg_glass_card)
         card.setTextColor(Color.parseColor(if (isLightTheme) "#111113" else "#F4F4F5"))
         val addr = tvServerAddress.text
         card.text = when {
-            !isServerRunning -> "۱) گوشی و تلویزیون را به یک وای‌فای وصل کنید\n۲) «شروع سرور» را بزنید\n۳) برنامه LocalCast TV را در تلویزیون باز کنید"
+            !isServerRunning && !isGuideOpen -> "؟  راهنمای اتصال"
+            !isServerRunning -> "۱) تلویزیون را به وای‌فای گوشی متصل کنید\n۲) «شروع سرور» را بزنید\n۳) برنامه LocalCast TV را در تلویزیون باز کنید\n\n▲ بستن"
             RemoteCommandBus.isTvConnected() -> "● تلویزیون متصل است  ·  \u200E$addr"
             else -> "○ منتظر تلویزیون…\nآدرس: \u200E$addr  (برای کپی لمس کنید)"
         }
-        card.setOnClickListener { if (isServerRunning) btnCopyIp.performClick() }
+        // Folded, the card is only as wide as its button
+        val folded = !isServerRunning && !isGuideOpen
+        val width = if (folded) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
+        if (card.layoutParams.width != width) {
+            card.layoutParams = card.layoutParams.apply { this.width = width }
+        }
+        card.setOnClickListener {
+            if (isServerRunning) {
+                btnCopyIp.performClick()
+            } else {
+                isGuideOpen = !isGuideOpen
+                updateGuide()
+            }
+        }
     }
 
     private fun updateServerUi(running: Boolean, streamingActive: Boolean) {

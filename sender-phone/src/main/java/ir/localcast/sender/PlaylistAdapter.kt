@@ -93,7 +93,7 @@ class PlaylistAdapter(
         holder.ivThumb.tag = item.id
 
         val ctx = holder.itemView.context.applicationContext
-        if (!thumbExecutor.isShutdown) {
+        if (!thumbExecutor.isShutdown && item.mimeType != "folder") {
             thumbExecutor.execute {
                 val file = ThumbnailHelper.getOrCreateThumbnailFile(ctx, item)
                 if (file != null && file.exists()) {
@@ -115,7 +115,19 @@ class PlaylistAdapter(
         val activePrefix = if (isActive) "فعال · " else ""
         holder.tvMeta.text = "$activePrefix${formatSize(item.sizeBytes)} · $typeLabel"
 
-        holder.tvFolder.text = item.folder
+        if (item.mimeType == "folder") {
+            holder.ivThumb.tag = item.id
+            holder.ivTypeIcon.setImageResource(R.drawable.ic_folder)
+            holder.tvTitle.text = item.title
+            holder.tvMeta.text = "پوشه · ${item.uri} مورد"
+            holder.tvFolder.visibility = View.GONE
+            holder.tvSubtitle.visibility = View.GONE
+            holder.root.setOnClickListener { onSelect(item) }
+            holder.btnMore.setOnClickListener { onMore(item) }
+            return
+        }
+        holder.tvFolder.visibility = View.VISIBLE
+        holder.tvFolder.text = "انتقال"
         holder.tvFolder.setOnClickListener { onPickFolder(item) }
 
         if (item.isAudio) {

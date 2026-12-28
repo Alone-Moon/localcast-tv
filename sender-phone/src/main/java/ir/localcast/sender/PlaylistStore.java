@@ -33,12 +33,11 @@ public final class PlaylistStore {
 
     public static List<String> loadFolders(Context c) {
         Set<String> set = new LinkedHashSet<>();
-        set.add("عمومی");
         try {
             JSONArray arr = new JSONArray(prefs(c).getString("folders_json", "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 String n = arr.optString(i).trim();
-                if (!n.isEmpty()) set.add(n);
+                if (!n.isEmpty() && !n.equals("عمومی")) set.add(n);
             }
         } catch (Exception ignored) {}
         for (MediaEntry e : loadItems(c)) {
@@ -49,7 +48,6 @@ public final class PlaylistStore {
 
     public static void saveFolders(Context c, List<String> folders) {
         Set<String> clean = new LinkedHashSet<>();
-        clean.add("عمومی");
         for (String f : folders) if (f != null && !f.trim().isEmpty()) clean.add(f.trim());
         prefs(c).edit().putString("folders_json", new JSONArray(clean).toString()).apply();
     }

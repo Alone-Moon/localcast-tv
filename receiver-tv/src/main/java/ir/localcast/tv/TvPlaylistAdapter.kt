@@ -82,6 +82,13 @@ class TvPlaylistAdapter(
         val type = if (item.isAudio) "موزیک" else "ویدیو"
         holder.tvMeta.text = "${formatSize(item.sizeBytes)} · $type"
 
+        val isFolder = item.id.startsWith("dir:")
+        if (isFolder) {
+            holder.tvTitle.text = item.title
+            holder.tvMeta.text = "پوشه · ${item.sizeBytes} مورد"
+            holder.ivThumbIcon.setImageResource(R.drawable.ic_folder_tv)
+        }
+
         // Watched progress bar & checkmark
         val prefs = holder.itemView.context.getSharedPreferences("localcast_positions", Context.MODE_PRIVATE)
         val savedPos = prefs.getLong(item.id, 0L)
@@ -110,7 +117,7 @@ class TvPlaylistAdapter(
             holder.ivTvThumb.setImageBitmap(cached)
             holder.ivTvThumb.visibility = View.VISIBLE
             if (item.isAudio) applyMusicThumbTint(holder.thumbBox, cached)
-        } else if (!executor.isShutdown) {
+        } else if (!executor.isShutdown && !isFolder) {
             val appCtx = holder.itemView.context.applicationContext
             val urlStr = if (serverAddress.isNotBlank()) "http://$serverAddress/thumb?id=${item.id}" else ""
             executor.execute {

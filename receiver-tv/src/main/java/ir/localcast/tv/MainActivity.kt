@@ -102,10 +102,11 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var cacheButtons: Map<Int, Button>
     private lateinit var adapter: TvPlaylistAdapter
+    private lateinit var modes: BrowserModes
 
     private val allItems = mutableListOf<TvMediaItem>()
     private val folders = mutableListOf<String>()
-    private var selectedFolder: String = "همه"
+    private var selectedFolder: String = "" // "" is the top level
     private var focusedIndex: Int = 0
     private var selectedCacheMb: Int = 100
     private var isLightTheme: Boolean = false
@@ -122,7 +123,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         bindViews()
-        addSubtitleEngineSwitch()
 
         val prefs = getSharedPreferences("localcast_tv", MODE_PRIVATE)
         selectedCacheMb = prefs.getInt("cache_mb", 100)
@@ -162,7 +162,7 @@ class MainActivity : AppCompatActivity() {
             onClick = { _, index ->
                 focusedIndex = index
                 updateHeroSpotlight()
-                openPlayerAtIndex(currentServerAddress, getFilteredItems(), index)
+                openTile(index)
             }
         )
         rvTvPlaylist.layoutManager = GridLayoutManager(this, 4)
@@ -172,6 +172,26 @@ class MainActivity : AppCompatActivity() {
         applyTheme()
         updateHeroSpotlight()
 
+        modes = BrowserModes(this, allItems, folders, { currentServerAddress }, adapter,
+            { list, i -> openPlayerAtIndex(currentServerAddress, list, i) },
+            { tvDrawerLayout.openDrawer(GravityCompat.START) })
+        val drawer = panelConnection.parent as ViewGroup
+        var at = drawer.indexOfChild(panelConnection)
+        listOf("خانه" to BrowserModes.Mode.HOME, "حالت پوشه" to BrowserModes.Mode.FOLDER,
+            "حالت موزیک" to BrowserModes.Mode.MUSIC).forEach { (label, m) ->
+            val b = Button(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                setBackgroundResource(R.drawable.tv_chip_bg)
+                setOnClickListener {
+                    modes.show(m)
+                    tvDrawerLayout.closeDrawer(GravityCompat.START)
+                }
+            }
+            attachFocusZoom(b, 1.05f)
+            drawer.addView(b, at++, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 12 })
+        }
+
         tvDrawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
             override fun onDrawerOpened(drawerView: View) {
                 tvMainFrame.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -180,7 +200,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onDrawerClosed(drawerView: View) {
                 tvMainFrame.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                btnTvOpenMenu.post { btnTvOpenMenu.requestFocus() }
+                if (modes.mode == BrowserModes.Mode.HOME) btnTvOpenMenu.post { btnTvOpenMenu.requestFocus() }
+                else modes.focusFirst()
             }
         })
         btnTvOpenMenu.setOnClickListener { tvDrawerLayout.openDrawer(GravityCompat.START) }
@@ -189,6 +210,10 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if (tvDrawerLayout.isDrawerOpen(GravityCompat.START)) {
                     tvDrawerLayout.closeDrawer(GravityCompat.START)
+                } else if (modes.handleBack()) {
+                    return
+                } else if (selectedFolder.isNotEmpty()) {
+                    openDir(parentOf(selectedFolder), selectedFolder)
                 } else if (rvTvPlaylist.hasFocus()) {
                     rvTvPlaylist.scrollToPosition(0)
                     btnHeroPlay.requestFocus()
@@ -200,27 +225,23 @@ class MainActivity : AppCompatActivity() {
             }
         })
         btnOpenFoldersModal.setOnClickListener { showFoldersModal() }
+        findViewById<Button>(R.id.btnFolderBack).let { back ->
+            attachFocusZoom(back, 1.05f)
+            back.setOnClickListener { openDir(parentOf(selectedFolder), selectedFolder) }
+        }
         btnStopBgAudio.setOnClickListener {
             TvBackgroundAudio.stopAndRelease()
             updateBgAudioUi()
         }
 
         btnHeroPlay.setOnClickListener {
-            val list = getFilteredItems()
-            if (list.isNotEmpty()) {
-                val idx = focusedIndex.coerceIn(0, list.lastIndex)
-                openPlayerAtIndex(currentServerAddress, list, idx)
-            } else {
-                tvDrawerLayout.openDrawer(GravityCompat.START)
-            }
+            if (getTiles().isEmpty()) tvDrawerLayout.openDrawer(GravityCompat.START)
+            else openTile(focusedIndex.coerceIn(0, getTiles().lastIndex))
         }
 
         heroArtCard.setOnClickListener {
-            val list = getFilteredItems()
-            if (list.isNotEmpty()) {
-                val idx = focusedIndex.coerceIn(0, list.lastIndex)
-                openPlayerAtIndex(currentServerAddress, list, idx)
-            }
+            if (getTiles().isEmpty()) tvDrawerLayout.openDrawer(GravityCompat.START)
+            else openTile(focusedIndex.coerceIn(0, getTiles().lastIndex))
         }
 
 
@@ -374,38 +395,65 @@ class MainActivity : AppCompatActivity() {
         adapter.setLightTheme(isLightTheme)
     }
 
-    private fun showFoldersModal() {
-        val names = mutableListOf("همه")
-        names.addAll(folders)
-        val labels = names.map { folderName ->
-            val count = if (folderName == "همه") allItems.size else allItems.count { it.folder == folderName }
-            "$folderName  ($count)"
-        }.toTypedArray()
-        val checked = names.indexOf(selectedFolder).coerceAtLeast(0)
-        val dialogTheme = if (isLightTheme) {
-            androidx.appcompat.R.style.Theme_AppCompat_Light_Dialog_Alert
+    private fun parentOf(path: String) = path.substringBeforeLast('/', "")
+
+    private fun getTiles(): List<TvMediaItem> {
+        val dirs = folders.filter { it.isNotEmpty() && parentOf(it) == selectedFolder }
+            .sortedWith { x, y -> naturalCompare(x, y) }
+            .map { path ->
+                val count = allItems.count { it.folder == path } + folders.count { it.isNotEmpty() && parentOf(it) == path }
+                TvMediaItem("dir:$path", path.substringAfterLast('/'), count.toLong(), false, selectedFolder, false, "", false)
+            }
+        return dirs + getFilteredItems()
+    }
+
+    private fun openTile(index: Int) {
+        val item = getTiles().getOrNull(index) ?: return
+        if (item.id.startsWith("dir:")) {
+            openDir(item.id.removePrefix("dir:"), null)
         } else {
-            androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert
+            val files = getFilteredItems()
+            openPlayerAtIndex(currentServerAddress, files, files.indexOfFirst { it.id == item.id })
         }
-        AlertDialog.Builder(this, dialogTheme)
-            .setTitle("انتخاب پوشه (${folders.size} پوشه)")
-            .setSingleChoiceItems(labels, checked) { dialog, which ->
-                selectedFolder = names[which]
-                focusedIndex = 0
-                applyFilterToList()
+    }
+
+    /** Opens a folder; [from] is the child just left, which gets the focus back. */
+    private fun openDir(path: String, from: String?) {
+        selectedFolder = path
+        focusedIndex = getTiles().indexOfFirst { it.id == "dir:$from" }.coerceAtLeast(0)
+        val target = focusedIndex
+        applyFilterToList()
+        rvTvPlaylist.scrollToPosition(target)
+        rvTvPlaylist.post {
+            rvTvPlaylist.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
+                ?: btnOpenFoldersModal.requestFocus()
+        }
+    }
+
+    private fun showFoldersModal() {
+        val paths = listOf("") + folders.filter { it.isNotEmpty() }.sorted()
+        val labels = paths.map { path ->
+            if (path.isEmpty()) "خانه"
+            else "      ".repeat(path.count { it == '/' } + 1) + path.substringAfterLast('/')
+        }.toTypedArray()
+        AlertDialog.Builder(this, androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert)
+            .setTitle("رفتن به پوشه")
+            .setSingleChoiceItems(labels, paths.indexOf(selectedFolder)) { dialog, which ->
                 dialog.dismiss()
+                openDir(paths[which], null)
             }
             .setNegativeButton("بستن", null)
             .show()
     }
 
     private fun updateHeroSpotlight() {
-        val list = getFilteredItems()
+        val list = getTiles()
         val item = list.getOrNull(focusedIndex) ?: list.firstOrNull()
-        btnOpenFoldersModal.text = if (selectedFolder == "همه") "پوشه‌ها" else "پوشه: $selectedFolder"
+        btnOpenFoldersModal.text = "پوشه‌ها"
+        findViewById<View>(R.id.btnFolderBack).visibility = if (selectedFolder.isEmpty()) View.GONE else View.VISIBLE
 
         if (item == null) {
-            tvHeroEyebrow.text = if (selectedFolder == "همه") "همه پوشه‌ها" else selectedFolder
+            tvHeroEyebrow.text = selectedFolder.ifEmpty { "خانه" }
             tvHeroTitle.text = if (allItems.isEmpty()) "منتظر اتصال به سرور گوشی…" else "این پوشه خالی است"
             tvHeroMeta.text = "گوشی را با هات‌اسپات (وای‌فای) به تلویزیون متصل کنید و دکمه «شروع سرور» را بزنید."
             btnHeroPlay.text = "تنظیمات اتصال"
@@ -438,12 +486,21 @@ class MainActivity : AppCompatActivity() {
         }
         ivHeroArt.scaleType = ImageView.ScaleType.CENTER_CROP
 
-        tvHeroEyebrow.text = item.folder
+        tvHeroEyebrow.text = item.folder.ifEmpty { "خانه" }
         tvHeroTitle.text = TvPlaylistAdapter.formatDisplayTitle(item.title)
         val typeLabel = if (item.isAudio) "موزیک" else "ویدیو"
         val subLabel = if (!item.isAudio && item.hasSubtitle) " · زیرنویس فعال" else ""
         tvHeroMeta.text = "${formatSize(item.sizeBytes)} · $typeLabel$subLabel"
         btnHeroPlay.text = "پخش"
+        if (item.id.startsWith("dir:")) {
+            tvHeroTitle.text = item.title
+            tvHeroMeta.text = "پوشه · ${item.sizeBytes} مورد"
+            btnHeroPlay.text = "باز کردن"
+            ivHeroArt.visibility = View.GONE
+            ivHeroArtPlaceholder.visibility = View.VISIBLE
+            ivHeroBackdrop.animate().alpha(0f).setDuration(220).start()
+            return
+        }
 
         ivHeroArt.tag = item.id
         val cached = adapter.getCachedBitmap(item.id)
@@ -597,7 +654,8 @@ class MainActivity : AppCompatActivity() {
         val allSorted = allItems.sortedWith { x, y -> naturalCompare(x.title, y.title) }
         val allIdx = allSorted.indexOfFirst { it.id == id }
         if (allIdx >= 0) {
-            openPlayerAtIndex(currentServerAddress, allSorted, allIdx)
+            val sameFolder = allSorted.filter { it.folder == allSorted[allIdx].folder }
+            openPlayerAtIndex(currentServerAddress, sameFolder, sameFolder.indexOfFirst { it.id == id })
             return
         }
         // Just added on the phone, so the list here has not caught up yet
@@ -611,29 +669,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }.start()
-    }
-
-    /** Lets the viewer fall back to the plain renderer if libass misbehaves on this TV. */
-    private fun addSubtitleEngineSwitch() {
-        val drawer = findViewById<android.view.ViewGroup>(R.id.tvDrawerContainer)
-        val content = drawer.getChildAt(0) as? android.widget.LinearLayout ?: return
-        val prefs = getSharedPreferences("localcast_tv", MODE_PRIVATE)
-        val button = Button(this)
-        button.isAllCaps = false
-        fun showState() {
-            button.text = if (prefs.getBoolean("libass", true)) "زیرنویس پیشرفته (ASS): روشن" else "زیرنویس پیشرفته (ASS): خاموش"
-        }
-        button.setOnClickListener {
-            prefs.edit().putBoolean("libass", !prefs.getBoolean("libass", true)).apply()
-            showState()
-        }
-        showState()
-        val params = android.widget.LinearLayout.LayoutParams(
-            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        params.topMargin = (16 * resources.displayMetrics.density).toInt()
-        content.addView(button, params)
     }
 
     private fun updateBgAudioUi() {
@@ -654,6 +689,7 @@ class MainActivity : AppCompatActivity() {
         TvBackgroundAudio.onStateChanged = { updateBgAudioUi() }
         TvBackgroundAudio.onPlayItem = { id -> playItemById(id) }
         updateBgAudioUi()
+        modes.start()
         mainHandler.removeCallbacks(autoRefreshRunnable)
         mainHandler.postDelayed(autoRefreshRunnable, 1500L)
         startHomeRemotePoller()
@@ -662,6 +698,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         homePollGeneration.incrementAndGet()
         unregisterVpnCallback()
+        modes.stop()
         TvBackgroundAudio.onStateChanged = null
         TvBackgroundAudio.onPlayItem = null
         mainHandler.removeCallbacks(autoRefreshRunnable)
@@ -672,6 +709,7 @@ class MainActivity : AppCompatActivity() {
         homePollGeneration.incrementAndGet()
         mainHandler.removeCallbacks(autoRefreshRunnable)
         super.onDestroy()
+        modes.destroy()
         adapter.shutdown()
         try { heroThumbExecutor.shutdownNow() } catch (_: Exception) {}
     }
@@ -706,16 +744,17 @@ class MainActivity : AppCompatActivity() {
     private fun naturalCompare(a: String, b: String): Int = TvPlaylistSource.naturalCompare(a, b)
 
     private fun getFilteredItems(): List<TvMediaItem> {
-        val list = if (selectedFolder == "همه") allItems else allItems.filter { it.folder == selectedFolder }
+        val list = allItems.filter { it.folder == selectedFolder }
         return list.sortedWith { x, y -> naturalCompare(x.title, y.title) }
     }
 
     private fun applyFilterToList() {
-        val filtered = getFilteredItems()
-        val label = if (selectedFolder == "همه") "لیست پخش دریافتی" else "پوشه $selectedFolder"
+        val filtered = getTiles()
+        val label = if (selectedFolder.isEmpty()) "خانه" else "خانه / " + selectedFolder.replace("/", " / ")
         tvPlaylistHeading.text = "$label (${filtered.size})"
         val focusedPos = rvTvPlaylist.focusedChild?.let { rvTvPlaylist.getChildAdapterPosition(it) } ?: -1
         adapter.update(filtered, currentServerAddress)
+        modes.refresh()
         if (focusedPos >= 0 && filtered.isNotEmpty()) {
             val pos = focusedPos.coerceAtMost(filtered.lastIndex)
             rvTvPlaylist.scrollToPosition(pos)
@@ -797,7 +836,7 @@ class MainActivity : AppCompatActivity() {
                     lastServerOkMs = android.os.SystemClock.elapsedRealtime()
                     tvStatusPill.text = "متصل"
                     val sig = loaded.sortedWith { x, y -> naturalCompare(x.title, y.title) }
-                        .joinToString("|") { "${it.id}:${it.title}:${it.sizeBytes}:${it.folder}:${it.hasSubtitle}" }
+                        .joinToString("|") { "${it.id}:${it.title}:${it.sizeBytes}:${it.folder}:${it.hasSubtitle}" } + loadedFolders.joinToString()
                     val changed = (sig != lastPlaylistSignature)
                     if (!silent || changed) {
                         lastPlaylistSignature = sig
@@ -805,12 +844,12 @@ class MainActivity : AppCompatActivity() {
                         allItems.addAll(loaded)
                         folders.clear()
                         folders.addAll(loadedFolders)
-                        if (selectedFolder != "همه" && !folders.contains(selectedFolder)) {
-                            selectedFolder = "همه"
+                        if (selectedFolder.isNotEmpty() && !folders.contains(selectedFolder)) {
+                            selectedFolder = ""
                         }
                         if (!silent) focusedIndex = 0
                         applyFilterToList()
-                        if (!silent && getFilteredItems().isNotEmpty()) {
+                        if (!silent && getTiles().isNotEmpty()) {
                             rvTvPlaylist.post {
                                 rvTvPlaylist.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                             }

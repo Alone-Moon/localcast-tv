@@ -181,6 +181,10 @@ object TvBackgroundAudio {
         notifyUi()
     }
 
+    val currentId: String? get() = if (hasSession) queueUrls.getOrNull(queueIndex)?.substringAfterLast("?id=") else null
+    val exo: ExoPlayer? get() = player
+    fun toggle() = execute("toggle")
+
     fun getTitle(): String = currentTitle
 
     fun stopAndRelease() {

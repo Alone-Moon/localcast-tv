@@ -38,20 +38,11 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.RenderersFactory
-import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import io.github.peerless2012.ass.media.AssHandler
-import io.github.peerless2012.ass.media.factory.AssRenderersFactory
-import io.github.peerless2012.ass.media.kt.withAssMkvSupport
-import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
-import io.github.peerless2012.ass.media.type.AssRenderType
-import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -153,8 +144,6 @@ class PlayerActivity : AppCompatActivity() {
     private var playerListener: Player.Listener? = null
     private var equalizer: android.media.audiofx.Equalizer? = null
     private var simpleCache: SimpleCache? = null
-    private var assOverlay: AssSubtitleView? = null
-    private val libassEnabled by lazy { getSharedPreferences(PREFS_UI, MODE_PRIVATE).getBoolean("libass", true) }
     private var streamCacheDir: File? = null
 
     private var serverAddress: String = ""
@@ -420,9 +409,6 @@ class PlayerActivity : AppCompatActivity() {
             showStatus("در حال بارگذاری زیرنویس...")
             downloadSubtitleAndLoad()
         } else {
-            // A clean playlist also resets the clock libass renders against
-            player?.stop()
-            player?.clearMediaItems()
             loadCurrentMedia(null)
         }
     }
@@ -799,8 +785,7 @@ class PlayerActivity : AppCompatActivity() {
                     readTimeout = 5000
                 }
                 if (conn.responseCode == 200) {
-                    val decoded = decodeSubtitleBytes(conn.inputStream.readBytes())
-                    text = if (libassEnabled && mimeForLoad == "text/x-ssa") decoded else normalizePersianSubtitle(decoded)
+                    text = normalizePersianSubtitle(decodeSubtitleBytes(conn.inputStream.readBytes()))
                 }
                 conn.disconnect()
             } catch (_: Exception) {}
@@ -895,41 +880,14 @@ class PlayerActivity : AppCompatActivity() {
             .setContentType(if (currentIsAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        var mediaSourceFactory: MediaSource.Factory = DefaultMediaSourceFactory(dataSourceFactory)
-        var renderersFactory: RenderersFactory = DefaultRenderersFactory(this)
-        var ass: AssHandler? = null
-        if (libassEnabled) {
-            try {
-                val renderType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    AssRenderType.OVERLAY_OPEN_GL
-                } else {
-                    AssRenderType.OVERLAY_CANVAS
-                }
-                AssFonts.install(applicationContext)
-                val created = AssHandler(renderType)
-                val parsers = AssSubtitleParserFactory(created)
-                val extractors = DefaultExtractorsFactory().withAssMkvSupport(parsers, created)
-                mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractors)
-                    .setSubtitleParserFactory(parsers)
-                renderersFactory = AssRenderersFactory(created, renderersFactory)
-                ass = created
-            } catch (_: Throwable) {
-                // No libass on this device: keep the plain subtitle renderer
-            }
-        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
-        val builtPlayer = ExoPlayer.Builder(this, renderersFactory)
+        val builtPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttrs, true)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
         player = builtPlayer
-        ass?.let { handler ->
-            handler.init(builtPlayer)
-            val overlay = AssSubtitleView(this, handler)
-            playerView.subtitleView?.addView(overlay)
-            assOverlay = overlay
-        }
 
         playerView.player = builtPlayer
 
@@ -1964,8 +1922,6 @@ class PlayerActivity : AppCompatActivity() {
         handler.removeCallbacks(sleepStopRunnable)
         handler.removeCallbacks(retryRunnable)
         handler.removeCallbacks(subDelayReloadRunnable)
-        assOverlay?.let { playerView.subtitleView?.removeView(it) }
-        assOverlay = null
         songPanel?.release()
         musicParticlesView.releaseVisualizer()
         saveCurrentPosition()

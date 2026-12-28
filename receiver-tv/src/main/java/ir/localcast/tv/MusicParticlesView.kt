@@ -25,8 +25,11 @@ class MusicParticlesView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private companion object {
-        // Mean waveform deviation below this counts as silence
-        const val SILENCE_LEVEL = 0.004f
+        // Only a practically flat waveform counts as silence, so quiet passages keep moving
+        const val SILENCE_LEVEL = 0.0012f
+        const val SILENT_CAPTURES = 5
+        // Speed the particles always have while there is sound
+        const val BASE_SPEED = 0.9f
     }
 
     private class Particle {
@@ -54,6 +57,9 @@ class MusicParticlesView @JvmOverloads constructor(
     private var bassAverage = 0f
     private var bassRisePeak = 0f
     private var pulse = 0f
+    private var tempo = 0f // builds up while beats come quickly
+    private var lastBeatMs = 0L
+    private var motion = 0f // 0 = frozen, 1 = moving
     private var silentCaptures = 0
     private var lastCaptureMs = 0L
     private var directionAngle = -0.35f
@@ -162,18 +168,19 @@ class MusicParticlesView @JvmOverloads constructor(
         lastCaptureMs = System.currentTimeMillis()
         if (raw < SILENCE_LEVEL) {
             // A short gap between two beats is not silence
-            if (++silentCaptures >= 3) {
+            if (silentCaptures < SILENT_CAPTURES) silentCaptures++
+            if (silentCaptures >= SILENT_CAPTURES) {
                 energy = 0f
                 pulse = 0f
+                tempo = 0f
             }
         } else {
             silentCaptures = 0
             recentPeak = maxOf(raw, recentPeak * 0.985f)
             val level = (raw / maxOf(recentPeak, 0.02f)).coerceIn(0f, 1f)
-            // A small base motion for any audible sound, more when louder
-            energy = 0.16f + 0.55f * level * level
+            energy = level * level
+            if (effectEnabled) invalidate()
         }
-        if (energy > 0f && effectEnabled) invalidate()
     }
 
     /** Strength of the low frequencies (kick and bass), about 40 to 200 Hz. */
@@ -192,8 +199,13 @@ class MusicParticlesView @JvmOverloads constructor(
         bassAverage = bassAverage * 0.65f + bass * 0.35f
         if (silentCaptures > 0) return
         val hit = rise / maxOf(bassRisePeak, 6f)
-        if (hit > 0.25f) {
+        if (hit > 0.18f) {
             pulse = maxOf(pulse, hit)
+            val now = System.currentTimeMillis()
+            if (now - lastBeatMs > 120L) {
+                tempo = (tempo + 0.2f * (0.5f + hit)).coerceAtMost(1f)
+                lastBeatMs = now
+            }
             if (hit > 0.7f) directionAngle += if (rng.nextBoolean()) 0.3f else -0.3f
             if (effectEnabled) invalidate()
         }
@@ -209,6 +221,7 @@ class MusicParticlesView @JvmOverloads constructor(
         visualizer = null
         energy = 0f
         pulse = 0f
+        tempo = 0f
         recentPeak = 0f
         bassAverage = 0f
         bassRisePeak = 0f
@@ -228,20 +241,26 @@ class MusicParticlesView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // No audio data (silence, pause or no Visualizer) means no movement
-        val audible = playing && now - lastCaptureMs < 300L && energy > 0f
-        val target = if (audible) energy else 0f
-        val lerp = if (target > visualEnergy) 0.6f else 0.3f
+        // Always moving while playing; only real silence or pause freezes the particles.
+        // Without a Visualizer (permission refused) they keep the base speed.
+        val silent = silentCaptures >= SILENT_CAPTURES
+        val moving = playing && !silent
+        motion += ((if (moving) 1f else 0f) - motion) * 0.25f
+        if (!moving && motion < 0.03f) motion = 0f
+
+        val fresh = now - lastCaptureMs < 300L
+        val target = if (moving && fresh) energy else 0f
+        val lerp = if (target > visualEnergy) 0.6f else 0.2f
         visualEnergy += (target - visualEnergy) * lerp
-        if (target == 0f && visualEnergy < 0.03f) visualEnergy = 0f
-        // Each beat hits at once and fades quickly
-        pulse = if (audible && pulse > 0.02f) pulse * exp(-dt * 7f) else 0f
+        // Each beat hits at once and fades quickly; the tempo fades slowly
+        pulse = if (moving && pulse > 0.02f) pulse * exp(-dt * 6f) else 0f
+        tempo *= exp(-dt * 0.7f)
 
-        val drive = visualEnergy + pulse * 1.4f
-        val beatNorm = drive.coerceIn(0f, 1f)
-        ambientClock += dt * drive
+        // 0 = calm music, 1 = fast and strong
+        val intensity = (visualEnergy * 0.3f + tempo * 0.5f + pulse * 0.7f).coerceIn(0f, 1f)
+        val speedMult = motion * (BASE_SPEED + visualEnergy * 1.2f + tempo * 2.8f + pulse * 4.5f)
+        ambientClock += dt * speedMult * 0.4f
 
-        val speedMult = drive * 3.8f
         val driftX = sin(directionAngle) * 18f * speedMult
         val driftY = -cos(directionAngle) * 14f * speedMult
         val acR = Color.red(accentColor)
@@ -258,13 +277,14 @@ class MusicParticlesView @JvmOverloads constructor(
             if (p.y > h + 12f) p.y = -12f
 
             val shimmer = 0.78f + 0.22f * sin(ambientClock * 4f + p.phase)
-            val a = (p.alpha * (0.35f + 0.65f * beatNorm) * shimmer).toInt().coerceIn(24, 255)
+            // Calm is see-through, a fast rhythm is nearly solid
+            val a = (p.alpha * (0.3f + 0.8f * intensity) * shimmer).toInt().coerceIn(24, 255)
             paint.color = Color.argb(a, acR, acG, acB)
-            canvas.drawCircle(p.x, p.y, p.radius * (0.85f + visualEnergy * 0.5f + pulse * 1.3f), paint)
+            canvas.drawCircle(p.x, p.y, p.radius * (0.95f + intensity * 0.45f + pulse * 1.1f), paint)
         }
 
-        // Redraw only while something is moving; the next audio capture wakes it again
-        if (visualEnergy > 0f || pulse > 0f) postInvalidateDelayed(16L)
+        // Stop redrawing once frozen; sound or play wakes it again
+        if (moving || motion > 0f) postInvalidateDelayed(16L)
     }
 
     override fun onDetachedFromWindow() {

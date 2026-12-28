@@ -29,7 +29,7 @@ internal object TvPlaylistSource {
         obj.optString("title", "Media"),
         obj.optLong("size", 0L),
         obj.optBoolean("isAudio", false),
-        obj.optString("folder", "عمومی").ifBlank { "عمومی" },
+        obj.optString("folder", "").let { if (it == "عمومی") "" else it },
         obj.optBoolean("hasSubtitle", false),
         obj.optString("subtitleMimeType", "application/x-subrip"),
         obj.optBoolean("active", false)

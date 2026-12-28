@@ -5,7 +5,7 @@ import org.json.JSONObject;
 import java.util.Locale;
 
 public final class MediaEntry {
-    private static final String GENERAL = "عمومی";
+    private static final String GENERAL = "";
     public final String id, uri, title, mimeType, folder, subtitleUri, subtitleName;
     public final long sizeBytes;
     public final boolean isAudio;
@@ -78,6 +78,7 @@ public final class MediaEntry {
     public static MediaEntry fromJson(JSONObject o) {
         String su = o.optString("subtitleUri"), sn = o.optString("subtitleName");
         String f = o.optString("folder", GENERAL);
+        if (f.equals("عمومی")) f = "";
         return new MediaEntry(o.optString("id"), o.optString("uri"), o.optString("title", "Media"),
                 o.optString("mimeType", "video/mp4"), o.optLong("sizeBytes", 0L),
                 o.optBoolean("isAudio", false), blank(f) ? GENERAL : f,
